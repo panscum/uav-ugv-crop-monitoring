@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+
+# Recordings, video and logs (keep large data out of git)
+recordings/
+*.avi
+*.mp4
+*.mkv
+*.jsonl
+*.log
+
+# Calibration capture images (camera_calib.json itself IS committed)
+calib_images/
+
+# Arduino / OS clutter
+build/
+.DS_Store
+Thumbs.db

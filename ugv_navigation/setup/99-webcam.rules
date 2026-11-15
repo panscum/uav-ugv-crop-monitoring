@@ -1,0 +1,5 @@
+# Install: sudo cp 99-webcam.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
+# Apply camera settings whenever the Logitech camera (vendor 046d) appears
+ACTION=="add", SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTR{index}=="0", TAG+="systemd", ENV{SYSTEMD_WANTS}="cam-setup@%k.service"
+# Keep the camera out of USB power saving (power saving resets its controls)
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="046d", TEST=="power/control", ATTR{power/control}="on"

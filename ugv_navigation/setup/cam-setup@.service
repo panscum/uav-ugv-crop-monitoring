@@ -1,0 +1,8 @@
+# Install: sudo cp cam-setup@.service /etc/systemd/system/ && sudo systemctl daemon-reload
+[Unit]
+Description=Set webcam controls for %I
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/local/bin/cam-setup.sh /dev/%I
