@@ -99,6 +99,16 @@ Python: `struct.pack("<HHffffB", seq, age_ms, x, y, yaw, sigma, flags)`, prefixe
 followed by the XOR byte. Serial: 921600 baud (ignored on native USB).
 ESP-NOW: broadcast (`FF:FF:FF:FF:FF:FF`) on Wi-Fi channel 1, no encryption.
 
+### Sent-packet log (`sent_packets.csv`, one row per packet written to the ESP32)
+
+```
+wall_time,mono_time,seq,age_ms,x,y,yaw_rad,sigma,flags,world_valid,enu,written,packet_hex
+1795006300.945,84.597,1,138,0.3002,-0.2015,0.35189,0.2443,3,1,0,1,aa5501008a00...
+```
+
+`written` = 1 if the serial write succeeded. `seq` matches the `seq` the UGV receives, so a row can
+be matched to the UGV's log to check delivery and end-to-end delay.
+
 ## D. `POSE` line (UGV ESP → Orange Pi)
 
 USB serial, **921600 baud**, one line per received packet:

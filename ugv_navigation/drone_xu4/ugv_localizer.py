@@ -22,6 +22,16 @@ Outputs (any combination):
   --serial a 24-byte binary packet to an ESP32 on USB, for ESP-NOW to the UGV
   --stream annotated video at http://<xu4-ip>:PORT/
 
+Logging and recording (on by default, one folder per run):
+  ~/recordings/YYYYmmdd_HHMMSS/
+    annotated_000.avi ...  what the drone saw, with detections drawn (60 s segments)
+    raw_000.avi ...        clean camera video (skip with --no-raw)
+    detections.jsonl       one JSON line per frame (same as --json output)
+    sent_packets.csv       every packet written to the ESP32, field by field + hex
+    events.log             start/stop, serial disconnects/reconnects, warnings
+    run_info.json          the command-line settings for the run
+  --no-record turns off the videos (logs are still written); --no-log turns off both.
+
 Binary packet (little-endian, 24 bytes), sent only when the UGV is found:
   0  2  magic   0xAA 0x55
   2  2  uint16  seq
@@ -48,6 +58,7 @@ import collections
 import glob
 import json
 import math
+import os
 import socket
 import struct
 import sys
@@ -427,6 +438,15 @@ def parse_args():
     g.add_argument("--udp", default=None, help="host:port for JSON output")
     g.add_argument("--serial", default=None, help="ESP32 port for binary packets, e.g. /dev/ttyUSB0")
     g.add_argument("--serial-baud", type=int, default=921600)
+    g = p.add_argument_group("logging / recording")
+    g.add_argument("--record-dir", default="~/recordings", help="parent folder for run folders")
+    g.add_argument("--no-record", action="store_true", help="don't record video (still log)")
+    g.add_argument("--no-raw", action="store_true", help="record only the annotated video")
+    g.add_argument("--no-log", action="store_true", help="no logs and no video at all")
+    g.add_argument("--record-fps", type=float, default=0, help="video fps (0 = measure)")
+    g.add_argument("--record-segment", type=float, default=60, help="new video file every N s")
+    g.add_argument("--record-min-free-mb", type=float, default=500,
+                   help="stop recording video when free disk space drops below this")
     g.add_argument("--stream", type=int, default=0, help="serve annotated video on this port")
     g.add_argument("--quiet", action="store_true", help="print nothing per frame")
     g.add_argument("--json", action="store_true",
@@ -434,6 +454,94 @@ def parse_args():
     g.add_argument("--display-rate", type=float, default=5.0,
                    help="dashboard refreshes per second")
     return p.parse_args()
+
+
+# ----------------------------------------------------------------------------- run log
+class RunLog:
+    """Text logs for one run: per-frame JSON, every sent packet, and events."""
+
+    def __init__(self, run_dir, args):
+        self.dir = run_dir
+        os.makedirs(run_dir, exist_ok=True)
+        self.sent = open(os.path.join(run_dir, "sent_packets.csv"), "w", buffering=1)
+        self.sent.write("wall_time,mono_time,seq,age_ms,x,y,yaw_rad,sigma,flags,"
+                        "world_valid,enu,written,packet_hex\n")
+        self.events = open(os.path.join(run_dir, "events.log"), "w", buffering=1)
+        self.frames = None                      # detections.jsonl, if no Recorder writes it
+        with open(os.path.join(run_dir, "run_info.json"), "w") as f:
+            json.dump({"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                       "argv": sys.argv, "args": vars(args)}, f, indent=2, default=str)
+        self.event("run started")
+
+    def own_frames_log(self):
+        self.frames = open(os.path.join(self.dir, "detections.jsonl"), "w", buffering=1)
+
+    def frame(self, line):
+        if self.frames:
+            self.frames.write(line + "\n")
+
+    def packet(self, seq, age_ms, x, y, yaw, sigma, flags, raw, written):
+        self.sent.write("%.3f,%.3f,%d,%d,%.4f,%.4f,%.5f,%.4f,%d,%d,%d,%d,%s\n" % (
+            time.time(), time.monotonic(), seq, age_ms, x, y, yaw, sigma, flags,
+            flags & 1, (flags >> 2) & 1, 1 if written else 0, raw.hex()))
+
+    def event(self, text):
+        self.events.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+
+    def close(self):
+        self.event("run stopped")
+        for f in (self.sent, self.events, self.frames):
+            if f:
+                f.close()
+
+
+class SerialOut:
+    """Serial port to the ESP32 that survives unplug/reset: on a write error it
+    closes the port and quietly reopens it once a second until it is back."""
+
+    def __init__(self, port, baud, on_event):
+        self.port, self.baud, self.on_event = port, baud, on_event
+        self.s, self.next_try, self.ok = None, 0.0, False
+        self._open(first=True)
+
+    def _open(self, first=False):
+        try:
+            self.s = open_serial(self.port, self.baud)
+            self.ok = True
+            if not first:
+                self.on_event("serial reconnected: %s" % self.port)
+        except Exception as e:
+            self.s, self.ok = None, False
+            self.next_try = time.monotonic() + 1.0
+            if first:
+                self.on_event("serial not available yet (%s); will keep retrying" % e)
+
+    def write(self, data):
+        if self.s is None:
+            if time.monotonic() < self.next_try:
+                return False
+            self._open()
+            if self.s is None:
+                return False
+        try:
+            self.s.write(data)
+            return True
+        except Exception as e:
+            self.on_event("serial write failed (%s); reconnecting" % e)
+            try:
+                self.s.close()
+            except Exception:
+                pass
+            self.s, self.ok = None, False
+            self.next_try = time.monotonic() + 1.0
+            return False
+
+    def close(self):
+        if self.s is not None:
+            try:
+                self.s.close()
+            except Exception:
+                pass
 
 
 # ----------------------------------------------------------------------------- dashboard
@@ -543,6 +651,12 @@ class Dashboard:
             L.append("  Sources    --")
         L.append("")
         L.append("OUTPUT       " + self.outputs)
+        if msg.get("serial") is not None:
+            L.append("SERIAL       " + ("connected" if msg["serial"] else
+                                        "DISCONNECTED - retrying every second")
+                     + "   packets sent %d" % msg.get("sent_total", 0))
+        if getattr(self, "rec_dir", None):
+            L.append("LOGGING      " + self.rec_dir + (self.rec_note or ""))
         L.append("FRAME        takeoff %s, metres" % ("ENU (x east, y north)" if self.args.enu
                                                     else "NED (x north, y east)"))
         if self.warnings:
@@ -595,8 +709,27 @@ def main():
     if args.udp:
         host, port = args.udp.rsplit(":", 1)
         sock, addr = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), (host, int(port))
+    # ---- logs / video for this run
+    runlog = recorder = None
+    if not args.no_log and not is_image:
+        if not args.no_record:
+            rcfg = argparse.Namespace(record_dir=args.record_dir, record_fps=args.record_fps,
+                                      record_segment=args.record_segment,
+                                      record_min_free_mb=args.record_min_free_mb)
+            recorder = cd.Recorder(rcfg)          # creates the run folder + detections.jsonl
+            runlog = RunLog(recorder.dir, args)
+        else:
+            runlog = RunLog(os.path.join(os.path.expanduser(args.record_dir),
+                                         time.strftime("%Y%m%d_%H%M%S")), args)
+            runlog.own_frames_log()
+        print("Logging to " + runlog.dir, file=sys.stderr, flush=True)
+
+    def log_event(text):
+        if runlog:
+            runlog.event(text)
+
     if args.serial:
-        ser = open_serial(args.serial, args.serial_baud)
+        ser = SerialOut(args.serial, args.serial_baud, log_event)
     if args.stream:
         streamer = cd.MjpegStreamer(args.stream, 60)
 
@@ -606,10 +739,15 @@ def main():
     dashboard = None
     if not args.quiet and not args.json and sys.stdout.isatty():
         dashboard = Dashboard(args)
+        if runlog:
+            dashboard.rec_dir = runlog.dir
+            dashboard.rec_note = ("  (video + logs)" if recorder else "  (logs only, no video)")
+    sent_total = 0
 
     def warn_once(key, text):
         if key not in warned:
             warned.add(key)
+            log_event("WARNING: " + text)
             if dashboard:
                 dashboard.warn(text)
             else:
@@ -690,13 +828,22 @@ def main():
                         chk = 0
                         for b in body:
                             chk ^= b
-                        try:
-                            ser.write(b"\xAA\x55" + body + bytes([chk]))
-                        except Exception as e:
-                            warn_once("serial", "serial write failed: %s" % e)
+                        raw = b"\xAA\x55" + body + bytes([chk])
+                        written = ser.write(raw)
+                        if written:
+                            sent_total += 1
+                        if runlog:
+                            runlog.packet(seq & 0xFFFF, age_ms, x, y, yaw_out, sigma, flags,
+                                          raw, written)
+                        msg["sent"] = {"seq": seq & 0xFFFF, "age_ms": age_ms, "ok": written}
 
             msg["age"] = round(time.monotonic() - t_cap, 3)
+            if ser is not None:
+                msg["serial"] = ser.ok
+                msg["sent_total"] = sent_total
             line = json.dumps(msg)
+            if runlog and not recorder:
+                runlog.frame(line)
             if dashboard:
                 dashboard.update(msg)
             elif not args.quiet:
@@ -706,7 +853,7 @@ def main():
                     sock.sendto(line.encode(), addr)
                 except OSError:
                     pass
-            if streamer:
+            if streamer or recorder:
                 vis = cd.draw(frame, det, detector, fps, cands)
                 if msg["found"]:
                     g = msg["ugv"]
@@ -714,9 +861,18 @@ def main():
                         g["x"], g["y"], g["yaw"], g["sigma"], msg["h"], msg["h_src"])
                 else:
                     txt = msg.get("error", "searching")
-                cv2.putText(vis, txt, (8, H - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
-                cv2.putText(vis, txt, (8, H - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-                streamer.push(cv2.resize(vis, (480, int(round(H * 480.0 / W)))))
+                stamp = "%s  frame %d%s" % (time.strftime("%H:%M:%S"), seq,
+                                            ("  SENT %d" % (seq & 0xFFFF)) if msg.get("sent", {}).get("ok") else "")
+                for t_, yy in ((txt, H - 12), (stamp, H - 32)):
+                    cv2.putText(vis, t_, (8, yy), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+                    cv2.putText(vis, t_, (8, yy), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+                if recorder:
+                    frames = {"annotated": vis}
+                    if not args.no_raw:
+                        frames["raw"] = frame
+                    recorder.push(time.time(), frames, line)
+                if streamer:
+                    streamer.push(cv2.resize(vis, (480, int(round(H * 480.0 / W)))))
     except KeyboardInterrupt:
         pass
     finally:
@@ -724,6 +880,13 @@ def main():
             src.release()
         if ser is not None:
             ser.close()
+        if recorder:
+            recorder.close()
+            if recorder.dropped:
+                log_event("recorder dropped %d frames (disk too slow)" % recorder.dropped)
+        if runlog:
+            runlog.close()
+            print("Run saved in " + runlog.dir, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

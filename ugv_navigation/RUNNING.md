@@ -103,6 +103,26 @@ python3 ugv_localizer.py --plate-length 0.438 --plate-width 0.204 --plate-height
 Tilt/rotate the drone over the car: the UGV position should barely change. If it moves the wrong
 way, fix `--cam-rot` (0 = image top toward the nose; 90 / 180 / 270 otherwise).
 
+## Logs and video (on by default)
+
+Every run creates `~/recordings/YYYYmmdd_HHMMSS/` containing:
+
+| File | Contents |
+|---|---|
+| `annotated_000.avi` … | what the drone saw, with detection, position, time, frame and `SENT <seq>` drawn (60 s segments) |
+| `raw_000.avi` … | clean camera video, for re-running detection offline |
+| `sent_packets.csv` | every packet written to the ESP32: time, seq, age, x, y, yaw, sigma, flags, written, hex |
+| `detections.jsonl` | one JSON line per frame (same as `--json`) |
+| `events.log` | start/stop, serial disconnects/reconnects, warnings |
+| `run_info.json` | the exact command and settings |
+
+Options: `--no-raw` (annotated video only, ~half the disk), `--no-record` (logs only),
+`--no-log` (nothing saved), `--record-dir PATH`. Expect roughly 5–8 GB/hour with both videos;
+recording stops by itself below 500 MB free. Stop with **Ctrl+C** so the last video closes cleanly.
+
+If the ESP32's serial port drops (reset, loose cable), the script keeps running, retries once a
+second and resumes sending automatically; the dashboard shows a SERIAL line.
+
 ## 6. Check every stage
 
 | Where | Expect |
