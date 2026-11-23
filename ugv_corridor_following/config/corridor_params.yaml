@@ -1,0 +1,32 @@
+# Settings for corridor_follower.py
+#   python3 scripts/corridor_follower.py --ros-args --params-file config/corridor_params.yaml
+# Every value can also be changed while running:
+#   ros2 param set /corridor_follower k_offset 0.8
+/corridor_follower:
+  ros__parameters:
+    cloud_topic: /points2
+
+    # --- camera mounting (used if the floor can't be found, and to search for it) ---
+    camera_height: 0.30          # m, lens above the floor
+    camera_pitch_deg: 0.0        # degrees tilted down (0 = level)
+
+    # --- walls ---
+    wall_min_height: 0.20        # m above the floor; below this counts as floor / reflections
+    wall_max_height: 1.50
+    wall_min_forward: 0.5        # m ahead; stereo is unreliable closer than ~0.5 m
+    wall_max_forward: 3.0        # m ahead; depth noise grows quickly beyond ~3 m
+    wall_max_lateral: 2.5        # m to each side
+    wall_tolerance: 0.05         # m, how far a point may be from the wall line
+    wall_min_inliers: 60
+    wall_min_extent: 0.8         # m of wall that must be visible along the corridor
+
+    # --- steering: angular = k_offset * offset + k_heading * heading ---
+    k_offset: 1.0                # rad/s per metre off-centre
+    k_heading: 1.5               # rad/s per radian turned
+    max_angular: 1.0             # rad/s limit; /corridor/steering = angular / max_angular
+    smoothing: 0.5               # weight of the newest frame (1 = no smoothing)
+
+    # --- driving (off by default) ---
+    drive: false                 # true = publish speed and steering on /corridor/cmd_vel
+    speed: 0.3                   # m/s forward when driving
+    timeout: 0.5                 # s without a valid estimate before stopping
