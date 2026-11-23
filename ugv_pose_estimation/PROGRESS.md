@@ -28,6 +28,8 @@ fuses with its IMU, optical flow and a row-following camera.
 | Camera calibration | `calibrate_camera.py` (auto-capture, browser preview) and a printable checkerboard written; **calibration run still to be done** |
 | Localizer (`ugv_localizer.py`) | Ray-casting projection with full attitude, lens distortion, camera mount rotation/offset, plate-height correction; height from rangefinder / FC position / plate size / fixed; takeoff origin at arming; time-matched FC pose; uncertainty model; JSON, UDP, binary serial and MJPEG outputs; live terminal dashboard; `--no-fc` indoor mode. Verified in simulation: ~1–2 cm position error, ~1° heading error across tilted/rotated/distorted cases |
 | Logging & recording | `ugv_localizer.py` records annotated + raw video, a per-frame JSON log, every sent packet (`sent_packets.csv`) and events per run; serial link to the ESP32 reconnects automatically |
+| UGV ESP-NOW + motor firmware | Group firmware UGV_SERIAL_V4 (`ugv/orangepi_esp_link/`) receives poses alongside USB motor control; optimised receive header added; link verified end to end (poses matching the XU4 dashboard received) |
+| ESP32-C3 transmitter | Soldered, self-tested (all checks passed), flashed with the transmitter; antenna only reliable at some angles, needs reduced TX power (pending) |
 | ESP-NOW sender | `drone_espnow_tx.ino` flashed to the **ESP32-S3** and verified running (status line OK) |
 | ESP-NOW receiver | `ugv_espnow_rx_8266.ino` on the **ESP8266**, receiving at 921600 baud; ESP32 version also written |
 | Documentation | Workflow document + PDF, run guide, message formats, this summary, equipment list |

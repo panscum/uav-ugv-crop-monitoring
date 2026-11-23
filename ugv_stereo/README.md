@@ -23,7 +23,7 @@ Left/right are from the **robot's** point of view, looking forward.
 
 ## Setup
 
-All commands below are run from this folder (`uav-ugv-crop-monitoring/ugv-stereo`).
+All commands below are run from this folder (`uav-ugv-crop-monitoring/ugv_stereo`).
 
 ```bash
 sudo apt install ros-humble-image-pipeline ros-humble-camera-calibration \

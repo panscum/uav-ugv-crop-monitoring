@@ -9,6 +9,7 @@ stated: origin = where the drone was armed (or, with `--no-fc`, the floor point 
 | B. JSON line | `ugv_localizer.py --json` / `--udp` | terminal, file, or a computer over UDP |
 | C. 24-byte binary packet | `ugv_localizer.py --serial` → ESP32-S3 → ESP-NOW | the UGV's ESP |
 | D. `POSE` text line | `ugv_espnow_rx_8266.ino` / `ugv_espnow_rx.ino` | the Orange Pi (USB serial, 921600) |
+| E. `STATUS` reply (`radio` + `pose`) | group firmware `straight_test` (UGV_SERIAL_V4) | the Orange Pi, on request |
 
 ## Frames and conventions
 
@@ -145,3 +146,30 @@ while True:
     t_capture = t_rx - int(age) / 1000.0          # feed (x, y, yaw, sigma) to the EKF at t_capture
     world_ok = int(flags) & 1
 ```
+
+## E. Group firmware `STATUS` reply (UGV_SERIAL_V4, `ugv/orangepi_esp_link/`)
+
+The Orange Pi sends `STATUS <id>`; the ESP8266 replies with one JSON line that includes the radio
+state and the newest pose (pose is `null` until a packet arrives):
+
+```json
+{"id":12,"ok":true,"firmware":"UGV_SERIAL_V4", "...motor fields...": "...",
+ "radio":{"ready":true,"channel":1,"rx":152,"bad":0,"dropped":0,"duplicates":0,"seq_gaps":3,
+          "superseded":0,"foreign":0,"rate_hz":19.6,"last_rx_ms":40,
+          "sender":"7C:4F:AD:2A:9F:04","mac":"60:01:94:70:53:ED"},
+ "pose":{"seq":152,"age_ms":87,"x":7.012,"y":1.498,"yaw_rad":0.5236,"sigma":1.06,"flags":3}}
+```
+
+| Field | Meaning |
+|---|---|
+| `rx` / `bad` / `dropped` | packets accepted / rejected (format, checksum, invalid numbers) / queue full |
+| `duplicates` | repeated or late packets ignored |
+| `seq_gaps` | frames never received; includes frames where the drone did not see the UGV |
+| `superseded` | older queued packets skipped in favour of a newer one |
+| `foreign` | packets from a sender other than `DRONE_MAC` (filter off by default) |
+| `rate_hz` | packets per second currently arriving (0 if none for 2 s) |
+| `last_rx_ms` / `sender` | ms since the last packet / its sender's MAC |
+| `pose.age_ms` | age of the measurement now, including radio hop and waiting time on the ESP |
+
+`espnow_monitor.py` writes these to `results/espnow-latest.json` and prints them with
+`effective_pose_age_s` (age + time since the reply).

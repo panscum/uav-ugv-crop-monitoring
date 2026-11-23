@@ -1,9 +1,9 @@
 /*
   ugv_espnow_rx_8266.ino  -  ESP8266 (NodeMCU / Wemos D1 mini) on the UGV.
 
-  Receives the 24-byte UGV pose packets broadcast by the drone's ESP32-S3
-  (drone_espnow_tx.ino) over ESP-NOW and passes them to the UGV computer
-  (Orange Pi) over USB serial.
+  Receives the 24-byte UGV pose packets broadcast by the drone's ESP32
+  (S3 or C3, running drone_espnow_tx.ino) over ESP-NOW and passes them to
+  the UGV computer (Orange Pi) over USB serial.
 
   Output, one line per packet (OUTPUT_BINARY 0, default):
     POSE,<seq>,<age_ms>,<x>,<y>,<yaw_rad>,<sigma>,<flags>

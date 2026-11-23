@@ -3,10 +3,11 @@
 The chain:
 
 ```
-Webcam ──► XU4: ugv_localizer.py ──USB serial──► ESP32-S3 (drone_espnow_tx)
-                 ▲                                      │ ESP-NOW broadcast, Wi-Fi ch 1
-Flight controller (MAVLink, optional indoors)           ▼
-                                   ESP8266 (ugv_espnow_rx_8266) ──USB serial──► Orange Pi
+UAV (uav/)                                                     UGV (ugv/)
+Webcam ──► XU4: ugv_localizer.py ──USB──► ESP32-S3/C3          ESP8266 ──USB──► Orange Pi
+                 ▲                        drone_espnow_tx  ═══► straight_test (V4)  espnow_monitor.py
+Flight controller (MAVLink,                  ESP-NOW, ch 1      or ugv_espnow_rx_8266
+optional indoors)
 ```
 
 UGV plate (the robot's white top plate): **0.438 m × 0.204 m, top of the plate 0.184 m above the ground.**
@@ -15,7 +16,8 @@ UGV plate (the robot's white top plate): **0.438 m × 0.204 m, top of the plate 
 
 ## 1. One-time setup on the Odroid XU4
 
-Run these from the `ugv_navigation/` folder of the repo (scripts are in `drone_xu4/`).
+Run these from the `ugv_pose_estimation/` folder of the repo. The Python scripts are in
+`uav/xu4/`; run them from there (`cd uav/xu4`).
 
 ```bash
 # Python packages (XU4 is 32-bit ARM: take lxml from apt so pip doesn't compile it)
@@ -26,17 +28,17 @@ pip3 install pymavlink        # if it fails: pip3 install --no-deps pymavlink
 # Serial port permission (then log out and back in)
 sudo usermod -aG dialout $USER
 
-# Camera settings applied automatically whenever the camera appears (files in setup/)
-sudo cp setup/cam-setup.sh /usr/local/bin/ && sudo chmod +x /usr/local/bin/cam-setup.sh
-sudo cp setup/cam-setup@.service /etc/systemd/system/
-sudo cp setup/99-webcam.rules /etc/udev/rules.d/
+# Camera settings applied automatically whenever the camera appears (files in uav/xu4_setup/)
+sudo cp uav/xu4_setup/cam-setup.sh /usr/local/bin/ && sudo chmod +x /usr/local/bin/cam-setup.sh
+sudo cp uav/xu4_setup/cam-setup@.service /etc/systemd/system/
+sudo cp uav/xu4_setup/99-webcam.rules /etc/udev/rules.d/
 sudo systemctl daemon-reload && sudo udevadm control --reload-rules
 # unplug/replug the camera, then check: focus_auto 0, exposure_auto 1
 v4l2-ctl -d /dev/video0 -C focus_auto,exposure_auto,exposure_absolute
 ```
 
-Keep these files together in one folder on the XU4:
-`ugv_localizer.py`, `car_detector.py`, `calibrate_camera.py`, `camera_calib.json` (after calibrating).
+The XU4 scripts live together in `uav/xu4/`; put `camera_calib.json` there after calibrating.
+Get or update the code with `git clone` / `git pull` (see the repo README).
 
 Find the XU4's IP (for the browser video stream): `hostname -I`
 
@@ -47,6 +49,7 @@ Find the XU4's IP (for the browser video stream): `hostname -I`
 2. Run, then move the board over the whole image (centre, corners, tilted, near/far; 1–2 m away):
 
 ```bash
+cd ugv_pose_estimation/uav/xu4
 python3 calibrate_camera.py --square 0.025 --stream 8080
 # watch at http://<xu4-ip>:8080 ; writes camera_calib.json ; RMS < 0.5 px is good
 ```
@@ -55,19 +58,30 @@ python3 calibrate_camera.py --square 0.025 --stream 8080
 
 | Board | Sketch | IDE settings |
 |---|---|---|
-| ESP32-S3 (drone) | `esp32/drone_espnow_tx/drone_espnow_tx.ino` | Board **ESP32S3 Dev Module**, **USB CDC On Boot: Enabled**, upload via the UART port |
-| ESP8266 (UGV) | `esp32/ugv_espnow_rx_8266/ugv_espnow_rx_8266.ino` | Board **NodeMCU 1.0 (ESP-12E Module)** |
-| ESP32 (UGV, alternative) | `esp32/ugv_espnow_rx_esp32/ugv_espnow_rx.ino` | your ESP32 board type |
+| ESP32-S3 or C3 (drone) | `uav/esp32_transmitter/drone_espnow_tx/drone_espnow_tx.ino` | Board **ESP32S3 Dev Module** or **ESP32C3 Dev Module**, **USB CDC On Boot: Enabled** |
+| ESP8266 (UGV), with motor control | `ugv/orangepi_esp_link/ugv_test/firmware/straight_test/` (group firmware UGV_SERIAL_V4) | Board **NodeMCU 1.0 (ESP-12E Module)**; see `ugv/orangepi_esp_link/ESPNOW_CONTROL.md` |
+| ESP8266 (UGV), receive-only | `ugv/esp8266_receiver/ugv_espnow_rx_8266/ugv_espnow_rx_8266.ino` | Board **NodeMCU 1.0 (ESP-12E Module)**; prints `POSE` lines |
+| ESP32 (UGV, alternative) | `ugv/esp32_receiver/ugv_espnow_rx/ugv_espnow_rx.ino` | your ESP32 board type |
 
 Both ends use **Wi-Fi channel 1** and **921600 baud**. Status: the S3 is flashed and verified; the ESP8266 is receiving.
 
-## 4. Find the S3's port on the XU4
+## 4. Find the ports on the XU4
 
 ```bash
-ls /dev/ttyACM* /dev/ttyUSB*      # usually /dev/ttyACM0 (unplug/replug to confirm)
+ls -l /dev/serial/by-id/
 ```
 
-## 5. Run
+- Drone ESP32: `usb-Espressif_USB_JTAG_serial_debug_unit_<MAC>-if00`
+  (S3 = `7C:4F:AD:2A:9F:04`, C3 = `90:DA:72:8A:5A:A8`)
+- Flight controller: the entry containing `ArduPilot`
+
+Always pass the **full path** (`/dev/serial/by-id/...`); the names don't change between reboots,
+unlike `/dev/ttyACM0/1/2`.
+
+## 5. Run (from `ugv_pose_estimation/uav/xu4`)
+
+For flights, run inside `tmux` so the script survives a Wi-Fi/remote-desktop drop:
+`tmux new -s ugv`, run the command, detach with Ctrl+B then D, reattach with `tmux attach -t ugv`.
 
 ### Indoor test — no flight controller (camera on a stand, pointing straight down)
 
@@ -75,7 +89,9 @@ Measure the camera lens → floor height (example 1.50 m):
 
 ```bash
 python3 ugv_localizer.py --plate-length 0.438 --plate-width 0.204 --plate-height 0.184 \
-    --no-fc --fixed-height 1.50 --serial /dev/ttyACM0 --stream 8080
+    --no-fc --fixed-height 1.50 \
+    --serial /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_7C:4F:AD:2A:9F:04-if00 \
+    --stream 8080
 ```
 
 Origin = the spot on the floor directly below the camera; x = direction the top of the image faces,
@@ -87,11 +103,13 @@ Start the script on the ground **before arming** (the takeoff origin is set at a
 
 ```bash
 python3 ugv_localizer.py --plate-length 0.438 --plate-width 0.204 --plate-height 0.184 \
-    --serial /dev/ttyACM1 --stream 8080
+    --fc /dev/serial/by-id/<ArduPilot entry> \
+    --serial /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_7C:4F:AD:2A:9F:04-if00 \
+    --stream 8080
 ```
 
-(The FC is auto-detected, usually `/dev/ttyACM0`; pass `--fc /dev/ttyACMx` if needed, and make sure
-`--serial` points at the S3, not the FC.)
+Before each flight: GPS 3D fix, compass/accelerometer calibrated, dashboard shows
+"WORLD FRAME (origin = drone takeoff point)" and SERIAL connected. `--no-raw` halves disk use.
 
 ### Bench test with the FC but no GPS (props off)
 

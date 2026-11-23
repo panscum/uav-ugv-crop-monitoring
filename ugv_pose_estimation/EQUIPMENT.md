@@ -9,7 +9,8 @@
 | Companion computer | **Odroid XU4** (32-bit ARM, Ubuntu 20.04-era, 3 USB ports + Ethernet) | Runs `car_detector.py` / `ugv_localizer.py`. GPIO UART is **1.8 V**, so use USB to talk to 3.3 V devices |
 | FC ↔ XU4 link | FC micro-USB → XU4 USB (`/dev/ttyACM*`) | Alternative for flight: TELEM2 through the S3's UART |
 | Camera | **Logitech webcam** (USB ID 046d; C920/C922-type: manual focus, pan/tilt/zoom controls) | Downward-facing; 640×480 MJPG; focus at infinity, exposure 2 ms, fixed white balance |
-| ESP-NOW transmitter | **ESP32-S3 DevKit** (two USB-C ports: native "USB" = 303A:1001, and "UART" via a USB-serial bridge chip) | Runs `drone_espnow_tx.ino`; receives packets from the XU4 over USB and broadcasts them on Wi-Fi channel 1 |
+| ESP-NOW transmitter (alt.) | **ESP32-C3 Mini**, MAC `90:DA:72:8A:5A:A8` | Smaller and lighter; antenna weak at some angles, needs reduced TX power |
+| ESP-NOW transmitter | **ESP32-S3 DevKit**, MAC `7C:4F:AD:2A:9F:04` (two USB-C ports: native "USB" = 303A:1001, and "UART" via a USB-serial bridge chip) | Runs `drone_espnow_tx.ino`; receives packets from the XU4 over USB and broadcasts them on Wi-Fi channel 1 |
 | Wi-Fi adapter | USB, on the XU4 | Network for SSH / video stream (phone hotspot, 172.20.10.x) |
 | GPS + compass | **Not yet connected** | Needed for takeoff-frame positions outdoors |
 
@@ -24,7 +25,7 @@
 | IMU | **Wheeltec N100** | Gyro for heading/yaw rate (magnetometer unreliable near the BLDC) |
 | Optical flow | **ADNS-3080** (planned), downward with LED | Encoder substitute; needs a fixed mount height or a VL53L1X rangefinder |
 | Row camera | Forward-facing camera | CV row follower (sliding-window prototype) |
-| ESP-NOW receiver | **ESP8266** (NodeMCU-type) | Runs `ugv_espnow_rx_8266.ino`; prints `POSE` lines at 921600 baud to the Orange Pi |
+| ESP-NOW receiver | **ESP8266** (NodeMCU-type, CH340 USB), MAC `60:01:94:70:53:ED` | Runs `ugv_espnow_rx_8266.ino`; prints `POSE` lines at 921600 baud to the Orange Pi |
 | Top plate | White plate, **0.438 m × 0.204 m**, top **0.184 m** above the ground | What the drone detects |
 
 ## Development tools
