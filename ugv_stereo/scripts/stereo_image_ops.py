@@ -9,17 +9,27 @@ structure the matcher uses is made consistent between the two cameras:
      the left's, so a given grey level means the same thing in both;
   2. CLAHE: the same local contrast boost on both, to bring out texture in dim
      and flat areas.
+
+Histogram matching can't recover detail a camera never recorded: stretching a
+badly underexposed image mostly amplifies sensor noise and JPEG artefacts. So
+the stretch is limited (max_stretch); if it hits the limit, the camera's own
+exposure or gain needs fixing.
 """
 import cv2
 import numpy as np
 
 
 class Normalizer:
-    def __init__(self, clahe_clip=2.0, clahe_tiles=8, hist_match=True, hist_smooth=0.2):
+    def __init__(self, clahe_clip=2.0, clahe_tiles=8, hist_match=True, hist_smooth=0.2,
+                 max_stretch=2.0):
         """clahe_clip <= 0 disables CLAHE. hist_smooth is the weight of the newest
         frame in a running average of the histograms (1.0 = no smoothing); smoothing
-        stops the brightness mapping flickering from frame to frame."""
+        stops the brightness mapping flickering from frame to frame. max_stretch
+        limits how much histogram matching may expand the right image's contrast."""
         self.hist_match = hist_match
+        self.max_stretch = max_stretch
+        self.stretch = 1.0        # contrast stretch matching wanted on the last frame
+        self.limited = False      # True if that stretch was cut back to max_stretch
         self.hist_smooth = float(np.clip(hist_smooth, 0.01, 1.0))
         self.set_clahe(clahe_clip, clahe_tiles)
         self._hist = {'left': None, 'right': None}
@@ -41,7 +51,20 @@ class Normalizer:
         """Lookup table that maps right-image grey levels onto the left image's."""
         cdf_left = self._cdf('left', left_l)
         cdf_right = self._cdf('right', right_l)
-        return np.clip(np.searchsorted(cdf_left, cdf_right), 0, 255).astype(np.uint8)
+        lut = np.clip(np.searchsorted(cdf_left, cdf_right), 0, 255).astype(np.float32)
+
+        # How much wider the left image's brightness range is than the right's
+        # (2nd to 98th percentile). Limit the stretch by blending the mapping
+        # back towards "no change" when it would exceed max_stretch.
+        def spread(cdf):
+            return max(int(np.searchsorted(cdf, 0.98)) - int(np.searchsorted(cdf, 0.02)), 1)
+        self.stretch = spread(cdf_left) / spread(cdf_right)
+        self.limited = self.stretch > self.max_stretch
+        if self.limited:
+            identity = np.arange(256, dtype=np.float32)
+            alpha = (self.max_stretch - 1) / (self.stretch - 1)
+            lut = identity + alpha * (lut - identity)
+        return np.clip(np.round(lut), 0, 255).astype(np.uint8)
 
     def __call__(self, left_bgr, right_bgr):
         lab_l = cv2.cvtColor(left_bgr, cv2.COLOR_BGR2LAB)

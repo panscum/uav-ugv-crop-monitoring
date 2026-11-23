@@ -1,35 +1,30 @@
 #!/usr/bin/env python3
-"""Synchronized capture from two USB webcams, with optional normalization and preview.
+"""Synchronized capture from two USB webcams, with camera settings, optional
+normalization and a side-by-side preview.
 
 Grabs both cameras back-to-back with a one-frame buffer, gives both frames the
 same timestamp, then decodes and publishes them. Replaces two separate usb_cam
 nodes, whose timestamps drifted up to ~300 ms apart.
+
+Camera settings (fixed focus, manual exposure/gain/white balance, flicker
+filter) are applied by this node once the cameras are streaming, because the
+cameras reset them when they are opened. They are re-checked every few seconds
+and re-applied if the camera changes them. Optionally the right camera's gain
+is adjusted continuously so its brightness matches the left camera's.
 
 Publishes:
   /stereo_sync/{left,right}/image_raw    (sensor_msgs/Image, bgr8)
   /stereo_sync/{left,right}/camera_info  (from ~/.ros/camera_info/{left,right}.yaml)
   /stereo_sync/preview                   (side-by-side view, only when preview:=true)
 
-Parameters (all optional):
-  publish_every  publish every Nth captured pair (default 1)
-  normalize      match the right image's brightness to the left and apply CLAHE
-                 to both before publishing (default false; can be changed live)
-  clahe_clip     CLAHE strength, 0 disables (default 2.0)
-  clahe_tiles    CLAHE grid size (default 8)
-  hist_match     histogram-match right to left when normalizing (default true)
-  preview        publish the side-by-side view on /stereo_sync/preview (default false)
-  preview_window also show the side-by-side view in a window on this machine (default false)
-  preview_lines  draw horizontal guide lines on the preview (default true)
-  preview_scale  preview size relative to the full pair (default 0.5)
-
-Examples:
+See the README for all parameters. Examples:
+  python3 stereo_capture.py
   python3 stereo_capture.py --ros-args -p normalize:=true -p preview_window:=true
-  ros2 param set /stereo_capture normalize false      # compare live
-Then apply camera settings (they reset when the cameras are opened):
-  ./cam_setup.sh
+  ros2 param set /stereo_capture right_gain 160        # change live
 """
 import os
 import threading
+import time
 
 import cv2
 import rclpy
@@ -40,7 +35,18 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import CameraInfo, Image
 
+from camera_controls import CameraSettings, V4L2Camera, desired_settings, next_gain
 from stereo_image_ops import Normalizer, make_preview
+
+# parameters that change a camera setting: name -> (side, control)
+CAMERA_PARAMS = {
+    'left_exposure': ('left', 'exposure_absolute'), 'right_exposure': ('right', 'exposure_absolute'),
+    'left_gain': ('left', 'gain'), 'right_gain': ('right', 'gain'),
+}
+SHARED_CAMERA_PARAMS = {
+    'white_balance': 'white_balance_temperature', 'focus': 'focus_absolute',
+    'brightness': 'brightness', 'power_line_frequency': 'power_line_frequency',
+}
 
 
 def load_info(path, frame_id):
@@ -69,9 +75,20 @@ class StereoCapture(Node):
         devs = [g('left_device', '/dev/cam_left'), g('right_device', '/dev/cam_right')]
         info_dir = g('camera_info_dir', os.path.expanduser('~/.ros/camera_info'))
 
+        # camera settings
+        self.apply_settings = g('apply_settings', True)
+        exposure = {'left': g('left_exposure', 300), 'right': g('right_exposure', 312)}
+        gain = {'left': g('left_gain', 100), 'right': g('right_gain', 100)}
+        shared = dict(white_balance=g('white_balance', 5000), focus=g('focus', 0),
+                      brightness=g('brightness', 128),
+                      power_line_frequency=g('power_line_frequency', 1))
+        self.check_every = g('settings_check_sec', 2.0)
+        self.match_gain = g('match_gain', True)
+
+        # normalization and preview
         self.normalize = g('normalize', False)
-        self.normalizer = Normalizer(g('clahe_clip', 2.0), g('clahe_tiles', 8),
-                                     g('hist_match', True))
+        self.normalizer = Normalizer(g('clahe_clip', 0.0), g('clahe_tiles', 2),
+                                     g('hist_match', True), max_stretch=g('max_stretch', 2.0))
         self.preview = g('preview', False)
         self.preview_window = g('preview_window', False)
         self.preview_lines = g('preview_lines', True)
@@ -89,25 +106,34 @@ class StereoCapture(Node):
             if not cap.isOpened():
                 raise RuntimeError(f'cannot open {dev}')
             self.sides.append(dict(
-                cap=cap,
+                name=side, cap=cap,
+                settings=CameraSettings(V4L2Camera(dev), desired_settings(exposure[side], gain[side], **shared)),
                 info=load_info(os.path.join(info_dir, side + '.yaml'), f'stereo_{side}_optical'),
                 img_pub=self.create_publisher(Image, f'/stereo_sync/{side}/image_raw', 5),
                 info_pub=self.create_publisher(CameraInfo, f'/stereo_sync/{side}/camera_info', 5)))
+        self.cams = {s['name']: s['settings'] for s in self.sides}
         self.preview_pub = self.create_publisher(Image, '/stereo_sync/preview', 2)
         self.bridge = CvBridge()
+
+        self.frames = 0
+        self.mean = {'left': None, 'right': None}   # running average brightness of raw frames
+        self.pending = []                            # camera setting changes from parameters
+        self.lock = threading.Lock()
 
         # The window must be drawn from the main thread, so the capture thread only
         # stores the latest preview and a timer on the main thread shows it.
         self.latest_preview = None
-        self.lock = threading.Lock()
         if self.preview_window:
             self.create_timer(1 / 30, self.show_window)
 
         threading.Thread(target=self.loop, daemon=True).start()
+        if self.apply_settings:
+            threading.Thread(target=self.settings_loop, daemon=True).start()
         self.get_logger().info(
-            f'stereo capture running (normalize={self.normalize}, '
-            f'preview={self.preview}, preview_window={self.preview_window})')
+            f'stereo capture running (camera settings={"on" if self.apply_settings else "off"}, '
+            f'match_gain={self.match_gain}, normalize={self.normalize})')
 
+    # ---------------------------------------------------------------- parameters
     def on_params(self, params):
         clahe = {}
         for p in params:
@@ -115,6 +141,8 @@ class StereoCapture(Node):
                 self.normalize = bool(p.value)
             elif p.name == 'hist_match':
                 self.normalizer.hist_match = bool(p.value)
+            elif p.name == 'max_stretch':
+                self.normalizer.max_stretch = float(p.value)
             elif p.name in ('clahe_clip', 'clahe_tiles'):
                 clahe[p.name] = p.value
             elif p.name == 'preview':
@@ -123,12 +151,73 @@ class StereoCapture(Node):
                 self.preview_lines = bool(p.value)
             elif p.name == 'publish_every':
                 self.every = max(1, int(p.value))
+            elif p.name == 'match_gain':
+                self.match_gain = bool(p.value)
+            elif p.name in CAMERA_PARAMS:
+                with self.lock:
+                    self.pending.append(CAMERA_PARAMS[p.name] + (int(p.value),))
+            elif p.name in SHARED_CAMERA_PARAMS:
+                with self.lock:
+                    for side in ('left', 'right'):
+                        self.pending.append((side, SHARED_CAMERA_PARAMS[p.name], int(p.value)))
         if clahe:
             clip = clahe.get('clahe_clip', self.get_parameter('clahe_clip').value)
             tiles = clahe.get('clahe_tiles', self.get_parameter('clahe_tiles').value)
             self.normalizer.set_clahe(clip, tiles)
         return SetParametersResult(successful=True)
 
+    # ---------------------------------------------------------- camera settings
+    def apply_all(self, reason):
+        for side, cam in self.cams.items():
+            for note in cam.apply():
+                self.get_logger().warn(f'{side} camera: {note}')
+        self.get_logger().info(f'camera settings applied ({reason})')
+
+    def settings_loop(self):
+        # The cameras reset their controls when streaming starts, so wait for frames.
+        while rclpy.ok() and self.frames < 10:
+            time.sleep(0.1)
+        try:
+            self.apply_all('cameras streaming')
+        except FileNotFoundError:
+            self.get_logger().error('v4l2-ctl not found: install v4l-utils. Camera settings disabled.')
+            return
+        last_check = last_match = time.monotonic()
+        while rclpy.ok():
+            time.sleep(0.2)
+            with self.lock:
+                pending, self.pending = self.pending, []
+            for side, control, value in pending:
+                actual = self.cams[side].set_value(control, value)
+                self.get_logger().info(f'{side} camera: {control} = {actual} (requested {value})')
+            now = time.monotonic()
+            if self.check_every > 0 and now - last_check >= self.check_every:
+                last_check = now
+                for side, cam in self.cams.items():
+                    drifted = cam.drifted()
+                    if drifted:
+                        self.get_logger().warn(f'{side} camera changed {", ".join(drifted)}; re-applying')
+                        for note in cam.apply():
+                            self.get_logger().warn(f'{side} camera: {note}')
+            if self.match_gain and now - last_match >= 1.0:
+                last_match = now
+                self.step_gain_match()
+
+    def step_gain_match(self):
+        left, right = self.mean['left'], self.mean['right']
+        if left is None or right is None:
+            return
+        cam = self.cams['right']
+        gain = cam.expected.get('gain', cam.value('gain'))
+        new = next_gain(gain, left, right)
+        if new is not None:
+            cam.set_value('gain', new)
+            self.get_logger().debug(f'right gain {gain} -> {new} (brightness L {left:.0f}, R {right:.0f})')
+        elif gain >= 255 and left / max(right, 1) > 1.15:
+            self.get_logger().warn('right camera is at maximum gain and still darker than the left: '
+                                   'raise right_exposure', throttle_duration_sec=30.0)
+
+    # ------------------------------------------------------------------ capture
     def loop(self):
         n = 0
         while rclpy.ok():
@@ -148,9 +237,20 @@ class StereoCapture(Node):
                 raw.append(frame)
             if len(raw) != 2:
                 continue
+            self.frames += 1
+
+            for side, frame in zip(('left', 'right'), raw):  # brightness for gain matching
+                m = float(frame[::8, ::8].mean())
+                prev = self.mean[side]
+                self.mean[side] = m if prev is None else 0.7 * prev + 0.3 * m
 
             normalize = self.normalize                       # read once; may change live
             out = self.normalizer(*raw) if normalize else raw
+            if normalize and self.normalizer.limited:
+                self.get_logger().warn(
+                    f'right image needs {self.normalizer.stretch:.1f}x contrast stretch; limited to '
+                    f'{self.normalizer.max_stretch:.1f}x. Fix the camera exposure or gain instead.',
+                    throttle_duration_sec=10.0)
 
             for s, frame in zip(self.sides, out):
                 msg = self.bridge.cv2_to_imgmsg(frame, 'bgr8')
