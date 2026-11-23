@@ -5,18 +5,20 @@ import time
 
 
 class SerialLink:
-    def __init__(self, port="/dev/ttyUSB0"):
+    def __init__(self, port="/dev/ttyUSB0", baudrate=921600):
         import serial
         self.session = None
         self.seq = 0
         self.request_id = 0
         self.buffer = bytearray()
-        self.port = serial.Serial(port=None, baudrate=921600, timeout=.01,
+        self.port = serial.Serial(port=None, baudrate=baudrate, timeout=.01,
                                   write_timeout=.08, exclusive=True)
         self.port.dtr = False
         self.port.rts = False
         self.port.port = port
         self.port.open()
+        from ugv_test.espnow_telemetry import describe_device
+        self.device_info = describe_device(port, baudrate)
         try:
             # USB serial open may reset some boards despite the requested line
             # states. Allow boot, then discard only the initial boot-ROM output.
@@ -47,6 +49,7 @@ class SerialLink:
             raise ValueError("Command too long")
         if self.port.write(data) != len(data):
             raise RuntimeError("Incomplete serial command")
+        malformed = 0
         deadline = time.monotonic()+.15
         while time.monotonic() < deadline:
             block = self.port.read(max(1, min(512, self.port.in_waiting)))
@@ -59,6 +62,7 @@ class SerialLink:
                 try:
                     row = json.loads(raw)
                 except (ValueError, UnicodeError):
+                    malformed += 1
                     continue
                 if not isinstance(row,dict) or row.get("id") != rid:
                     continue
@@ -66,9 +70,12 @@ class SerialLink:
                     raise RuntimeError("ESP rejected command: "+str(row.get("error", "unknown")))
                 if "radio" in row:
                     from ugv_test.espnow_telemetry import publish
+                    row['device'] = dict(getattr(self, 'device_info', {}), firmware=row.get('firmware'), receiver_mac=row.get('radio', {}).get('mac'))
                     publish(row)
                 return row
-        raise TimeoutError("ESP serial response timeout; no automatic retry/rearm")
+        if malformed:
+            raise TimeoutError(f"ESP sent {malformed} unreadable serial line(s) during {verb}; possible serial corruption at {getattr(self.port, 'baudrate', 'unknown')} baud. Upload the paced-output firmware; no automatic retry/rearm.")
+        raise TimeoutError(f"No {verb} reply from {getattr(self.port, 'port', 'ESP')} at {getattr(self.port, 'baudrate', 'unknown')} baud. Check installed firmware, matching baud rate, USB cable and other serial programs. No automatic retry/rearm.")
 
     def status(self):
         return self.exchange("STATUS")

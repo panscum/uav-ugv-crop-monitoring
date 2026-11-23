@@ -22,7 +22,7 @@
   Before sending, age_ms is increased by the time the packet spent in this
   ESP32, so the UGV still gets the true age of the measurement.
 
-  The receiver (ugv_espnow_rx.ino) must use the same WIFI_CHANNEL.
+  The car's receiver (ugv/pose_receiver/.../EspNowPose.h) must use the same WIFI_CHANNEL.
 */
 
 #include <WiFi.h>

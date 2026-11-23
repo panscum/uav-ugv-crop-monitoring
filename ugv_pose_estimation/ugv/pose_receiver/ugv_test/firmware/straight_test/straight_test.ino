@@ -2,6 +2,7 @@
 #include <ESP8266WiFi.h>
 #include <Servo.h>
 #include "Deadlines.h"
+#include "PacedSerial.h"
 #include "EspNowPose.h"
 extern "C" {
 #include <user_interface.h>
@@ -25,11 +26,11 @@ bool number(const char *s,uint32_t maximum,uint32_t &value){
   value=n;return true;
 }
 void error(uint32_t id,const char *message){
-  Serial.printf("{\"id\":%lu,\"ok\":false,\"error\":\"%s\"}\n",(unsigned long)id,message);
+  serialOutput.printf("{\"id\":%lu,\"ok\":false,\"error\":\"%s\"}\n",(unsigned long)id,message);
 }
 void status(uint32_t id){
-  Serial.printf("{\"id\":%lu,\"ok\":true,\"firmware\":\"UGV_SERIAL_V4\",\"transport\":\"usb_serial\",\"active\":%s,\"stop_us\":1500,\"centre_us\":1700,\"forward_cap_us\":1550,\"watchdog_ms\":250,\"max_run_ms\":10000,\"steering_min_us\":1300,\"steering_max_us\":2000,\"drive_steering_min_us\":1400,\"drive_steering_max_us\":1900,\"steering_hold\":true,\"reason\":\"%s\"",(unsigned long)id,active?"true":"false",reason);
-  printPose();Serial.println("}");
+  serialOutput.printf("{\"id\":%lu,\"ok\":true,\"firmware\":\"UGV_SERIAL_V4\",\"transport\":\"usb_serial\",\"active\":%s,\"stop_us\":1500,\"centre_us\":1700,\"forward_cap_us\":1550,\"watchdog_ms\":250,\"max_run_ms\":10000,\"steering_min_us\":1300,\"steering_max_us\":2000,\"drive_steering_min_us\":1400,\"drive_steering_max_us\":1900,\"steering_hold\":true,\"reason\":\"%s\"",(unsigned long)id,active?"true":"false",reason);
+  printPose();serialOutput.println("}");
 }
 void command(char *line){
   expire();
@@ -39,7 +40,7 @@ void command(char *line){
   }
   uint32_t id=0;
   if(count<2||!number(words[1],0x7fffffff,id)||!id){stopTest("INVALID_PACKET");error(0,"bad_id");return;}
-  if(!strcmp(words[0],"STOP")&&count==2){stopTest("OPERATOR_STOP");Serial.printf("{\"id\":%lu,\"ok\":true}\n",(unsigned long)id);return;}
+  if(!strcmp(words[0],"STOP")&&count==2){stopTest("OPERATOR_STOP");serialOutput.printf("{\"id\":%lu,\"ok\":true}\n",(unsigned long)id);return;}
   if(!strcmp(words[0],"STATUS")&&count==2){status(id);return;}
   bool hold=!strcmp(words[0],"STEER_ARM") && count==2;
   if(hold || (!strcmp(words[0],"ARM")&&count==3)){
@@ -48,14 +49,14 @@ void command(char *line){
     neutral();
     snprintf(session,sizeof(session),"%08lx%08lx%08lx%08lx",(unsigned long)os_random(),(unsigned long)os_random(),(unsigned long)os_random(),(unsigned long)os_random());
     sequence=0;steeringOnly=hold;durationMs=requested;beganAt=commandAt=millis();active=true;reason="ACTIVE";
-    Serial.printf("{\"id\":%lu,\"ok\":true,\"session\":\"%s\"}\n",(unsigned long)id,session);return;
+    serialOutput.printf("{\"id\":%lu,\"ok\":true,\"session\":\"%s\"}\n",(unsigned long)id,session);return;
   }
   if(!strcmp(words[0],"CMD")&&count==6){
     uint32_t seq,pulse,steer;
     if(!active||strcmp(words[2],session)){error(id,"disarmed_or_wrong_session");return;}
     if(!number(words[3],0xffffffff,seq)||seq<=sequence||!number(words[4],1550,pulse)||!validThrottlePulse(pulse)||(steeringOnly&&pulse!=1500)||!number(words[5],2000,steer)||steer<1300||(!steeringOnly&&(steer<1400||steer>1900))){stopTest("INVALID_PACKET");error(id,"invalid_command");return;}
     sequence=seq;commandAt=millis();throttle.writeMicroseconds(pulse);steering.writeMicroseconds(steer);
-    Serial.printf("{\"id\":%lu,\"ok\":true}\n",(unsigned long)id);return;
+    serialOutput.printf("{\"id\":%lu,\"ok\":true}\n",(unsigned long)id);return;
   }
   stopTest("INVALID_PACKET");error(id,"unsupported_command");
 }

@@ -1,15 +1,15 @@
 # Message formats
 
-Four outputs exist along the chain. All positions are metres, all are in the **takeoff frame** unless
+Five outputs exist along the chain. All positions are metres, all are in the **takeoff frame** unless
 stated: origin = where the drone was armed (or, with `--no-fc`, the floor point below the camera).
 
 | Output | Produced by | Goes to |
 |---|---|---|
 | A. Terminal dashboard | `ugv_localizer.py` (default) | the XU4 terminal |
 | B. JSON line | `ugv_localizer.py --json` / `--udp` | terminal, file, or a computer over UDP |
-| C. 24-byte binary packet | `ugv_localizer.py --serial` → ESP32-S3 → ESP-NOW | the UGV's ESP |
-| D. `POSE` text line | `ugv_espnow_rx_8266.ino` / `ugv_espnow_rx.ino` | the Orange Pi (USB serial, 921600) |
-| E. `STATUS` reply (`radio` + `pose`) | group firmware `straight_test` (UGV_SERIAL_V4) | the Orange Pi, on request |
+| C. 24-byte binary packet | `ugv_localizer.py --serial` → drone ESP32 → ESP-NOW | the car's ESP8266 |
+| D. `STATUS` reply (`radio` + `pose`) | car firmware `straight_test` (UGV_SERIAL_V4) | the Orange Pi, on request |
+| E. `POSE` text line | radio test tool `ugv/tools/espnow_rx_test` | Arduino Serial Monitor |
 
 ## Frames and conventions
 
@@ -110,13 +110,39 @@ wall_time,mono_time,seq,age_ms,x,y,yaw_rad,sigma,flags,world_valid,enu,written,p
 `written` = 1 if the serial write succeeded. `seq` matches the `seq` the UGV receives, so a row can
 be matched to the UGV's log to check delivery and end-to-end delay.
 
-## D. `POSE` line (UGV ESP → Orange Pi)
+## D. Car firmware `STATUS` reply (UGV_SERIAL_V4, `ugv/pose_receiver/`)
 
-USB serial, **921600 baud**, one line per received packet:
+The car's ESP8266 does not print poses on its own. The Orange Pi sends `STATUS <id>` (about 5 times a
+second from `espnow_monitor.py` or the driving controller) and the reply line includes the radio
+state and the newest pose (`null` until a packet has arrived):
+
+```json
+{"id":12,"ok":true,"firmware":"UGV_SERIAL_V4", "...motor fields...": "...",
+ "radio":{"ready":true,"channel":1,"rx":40,"bad":0,"dropped":0,"mac":"60:01:94:70:53:ED"},
+ "pose":{"seq":14092,"age_ms":87,"x":0.368445,"y":-0.142988,"yaw_rad":-1.49365,"sigma":0.266425,"flags":3}}
+```
+
+| Field | Meaning |
+|---|---|
+| `radio.rx` / `bad` / `dropped` | packets accepted / rejected (size, header, checksum, non-finite numbers, negative sigma) / valid but discarded because the queue was full. Reset when the ESP boots |
+| `radio.mac` | the car ESP's own MAC (the sender MAC is not reported) |
+| `pose.seq` | the drone's sequence number (wraps at 65535; duplicates are not rejected) |
+| `pose.age_ms` | age of the measurement when the reply was sent: drone age + time since reception, saturated at 65535 (= at least ~65.5 s old) |
+| `pose.flags` | bit 0 world frame valid, bit 1 yaw valid, bit 2 ENU |
+
+Replies are written through `PacedSerial.h` in 32-byte bursts with 1 ms pauses (still 921600 baud),
+because whole chunks of the JSON were being lost at full speed.
+
+`espnow_monitor.py` writes the latest reply to `results/espnow-latest.json`, shows it as
+FRESH / STALE / NO POSE, and logs every displayed sample to
+`results/espnow-logs/espnow-<Asia/Karachi time>_PKT.jsonl`. Details: `ugv/pose_receiver/README.md`.
+
+## E. `POSE` line (radio test tool)
+
+Radio test tool only (`ugv/tools/espnow_rx_test`). USB serial, **921600 baud**, one line per packet:
 
 ```
-POSE,<seq>,<age_ms>,<x>,<y>,<yaw_rad>,<sigma>,<flags>            (ESP8266)
-POSE,<seq>,<age_ms>,<x>,<y>,<yaw_rad>,<sigma>,<flags>,<rssi>     (ESP32 version)
+POSE,<seq>,<age_ms>,<x>,<y>,<yaw_rad>,<sigma>,<flags>
 ```
 
 Example: `POSE,152,87,7.012,1.498,0.5236,1.060,3`
@@ -126,50 +152,6 @@ Example: `POSE,152,87,7.012,1.498,0.5236,1.060,3`
 Status lines start with `#` (ignore when parsing):
 
 ```
-# ugv_espnow_rx_8266 ready  MAC xx:xx:xx:xx:xx:xx  channel 1
+# espnow_rx_test ready  MAC xx:xx:xx:xx:xx:xx  channel 1
 # rx 152  bad 0  dropped 0  last packet 12 ms ago
 ```
-
-Set `OUTPUT_BINARY 1` in the receiver sketch to get format C on the serial line instead.
-
-Minimal Orange Pi reader:
-
-```python
-import serial, time
-s = serial.Serial("/dev/ttyUSB0", 921600, timeout=1)
-while True:
-    line = s.readline().decode(errors="ignore").strip()
-    if not line.startswith("POSE,"):
-        continue
-    t_rx = time.monotonic()
-    _, seq, age, x, y, yaw, sigma, flags = line.split(",")[:8]
-    t_capture = t_rx - int(age) / 1000.0          # feed (x, y, yaw, sigma) to the EKF at t_capture
-    world_ok = int(flags) & 1
-```
-
-## E. Group firmware `STATUS` reply (UGV_SERIAL_V4, `ugv/orangepi_esp_link/`)
-
-The Orange Pi sends `STATUS <id>`; the ESP8266 replies with one JSON line that includes the radio
-state and the newest pose (pose is `null` until a packet arrives):
-
-```json
-{"id":12,"ok":true,"firmware":"UGV_SERIAL_V4", "...motor fields...": "...",
- "radio":{"ready":true,"channel":1,"rx":152,"bad":0,"dropped":0,"duplicates":0,"seq_gaps":3,
-          "superseded":0,"foreign":0,"rate_hz":19.6,"last_rx_ms":40,
-          "sender":"7C:4F:AD:2A:9F:04","mac":"60:01:94:70:53:ED"},
- "pose":{"seq":152,"age_ms":87,"x":7.012,"y":1.498,"yaw_rad":0.5236,"sigma":1.06,"flags":3}}
-```
-
-| Field | Meaning |
-|---|---|
-| `rx` / `bad` / `dropped` | packets accepted / rejected (format, checksum, invalid numbers) / queue full |
-| `duplicates` | repeated or late packets ignored |
-| `seq_gaps` | frames never received; includes frames where the drone did not see the UGV |
-| `superseded` | older queued packets skipped in favour of a newer one |
-| `foreign` | packets from a sender other than `DRONE_MAC` (filter off by default) |
-| `rate_hz` | packets per second currently arriving (0 if none for 2 s) |
-| `last_rx_ms` / `sender` | ms since the last packet / its sender's MAC |
-| `pose.age_ms` | age of the measurement now, including radio hop and waiting time on the ESP |
-
-`espnow_monitor.py` writes these to `results/espnow-latest.json` and prints them with
-`effective_pose_age_s` (age + time since the reply).

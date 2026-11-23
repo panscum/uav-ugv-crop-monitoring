@@ -1,7 +1,0 @@
-Install pyserial with: python3 -m pip install pyserial
-Run from the extracted folder: python3 espnow_monitor.py --receive-only
-Close receive-only mode before another controller owns USB.
-While the heading controller owns USB: python3 espnow_monitor.py
-USB serial baud: 921600. ESP-NOW channel: 1.
-Firmware: open ugv_test/firmware/straight_test/straight_test.ino with both headers in that folder.
-The archive contains firmware and monitor dependencies; heading_hold.py is not included.

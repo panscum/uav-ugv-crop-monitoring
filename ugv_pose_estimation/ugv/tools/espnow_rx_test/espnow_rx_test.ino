@@ -1,5 +1,10 @@
 /*
-  ugv_espnow_rx_8266.ino  -  ESP8266 (NodeMCU / Wemos D1 mini) on the UGV.
+  espnow_rx_test.ino  -  radio-link test for an ESP8266 (NodeMCU / Wemos D1 mini).
+
+  TEST TOOL ONLY: prints one line per received packet so the drone -> UGV radio
+  link can be checked with the Arduino Serial Monitor. It has no motor control and
+  does not answer STATUS, so it cannot replace the car firmware
+  (ugv/pose_receiver/ugv_test/firmware/straight_test). Re-flash that afterwards.
 
   Receives the 24-byte UGV pose packets broadcast by the drone's ESP32
   (S3 or C3, running drone_espnow_tx.ino) over ESP-NOW and passes them to
@@ -86,7 +91,7 @@ void setup() {
   esp_now_set_self_role(ESP_NOW_ROLE_SLAVE);
   esp_now_register_recv_cb(on_recv);
 
-  Serial.printf("# ugv_espnow_rx_8266 ready  MAC %s  channel %u\n",
+  Serial.printf("# espnow_rx_test ready  MAC %s  channel %u\n",
                 WiFi.macAddress().c_str(), WIFI_CHANNEL);
 }
 
