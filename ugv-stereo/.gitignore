@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+calib_imgs/
+*.bag
+*.mcap
+rosbag2_*/

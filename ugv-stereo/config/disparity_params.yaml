@@ -1,0 +1,16 @@
+# Tuned settings for stereo_image_proc's disparity_node (SGBM).
+# Load after launching:  ros2 param load /disparity_node config/disparity_params.yaml
+# P1 = 8 * window^2, P2 = 32 * window^2 (change them together with the window size).
+/disparity_node:
+  ros__parameters:
+    stereo_algorithm: 1            # 1 = SGBM, 0 = block matching
+    correlation_window_size: 11
+    P1: 968.0
+    P2: 3872.0
+    min_disparity: 0
+    disparity_range: 128           # min distance ~ f*B/range; 96 narrows the blind left strip
+    uniqueness_ratio: 5.0
+    speckle_size: 50
+    speckle_range: 4
+    disp12_max_diff: 2
+    full_dp: true
