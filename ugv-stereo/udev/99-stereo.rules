@@ -1,0 +1,5 @@
+# Stable names for the two C920 webcams, keyed on their different USB product IDs.
+# Left/right are from the ROBOT's point of view (looking forward through the lenses).
+# Install:  sudo cp 99-stereo.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="082d", ATTR{index}=="0", SYMLINK+="cam_left"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0892", ATTR{index}=="0", SYMLINK+="cam_right"
