@@ -53,6 +53,38 @@ rviz2    # Fixed Frame: stereo_left_optical, add PointCloud2 on /points2
 
 Expect ~15 Hz on both `/stereo_sync/*/image_raw`.
 
+### Normalization and side-by-side preview
+
+The two C920s are different hardware revisions, so even with matched settings their
+images differ in brightness and contrast. `normalize` makes them consistent before
+matching, working on lightness only, so the point cloud keeps its colour:
+
+1. **Histogram matching**: remaps the right image's brightness onto the left's.
+2. **CLAHE**: the same local contrast boost on both, bringing out texture in dim and flat areas.
+
+```bash
+# normalized output, with a side-by-side window (top: raw, bottom: normalized)
+python3 scripts/stereo_capture.py --ros-args -p normalize:=true -p preview_window:=true
+# in the window: n = toggle normalization, l = toggle guide lines
+# or switch it from another terminal while watching the disparity image:
+ros2 param set /stereo_capture normalize false
+```
+
+| Parameter | Default | |
+|---|---|---|
+| `normalize` | `false` | turn normalization on (can change live) |
+| `clahe_clip` | `2.0` | CLAHE strength; `0` disables, higher = more contrast and noise |
+| `clahe_tiles` | `8` | CLAHE grid size |
+| `hist_match` | `true` | histogram-match right to left when normalizing |
+| `preview` | `false` | publish the side-by-side view on `/stereo_sync/preview` (for rqt_image_view or Foxglove over the network) |
+| `preview_window` | `false` | show the side-by-side view in a window on the Pi |
+| `preview_lines` | `true` | horizontal guide lines for checking row alignment |
+| `preview_scale` | `0.5` | preview size |
+
+Normalization changes only brightness, not geometry, so it doesn't affect calibration.
+The guide lines are drawn on the raw (unrectified) images, so small vertical offsets there
+are normal; check row alignment on the rectified images (`image_rect`) instead.
+
 ## Calibration
 
 The ROS `cameracalibrator` repeatedly produced bad results with these cameras: it only
@@ -92,13 +124,17 @@ epipolar error 0.17 px.
 
 ```bash
 python3 tests/test_calibration_synthetic.py
+python3 tests/test_normalize.py
 ```
-Renders a checkerboard into two virtual cameras with known geometry and checks that
-`calib_compute.py` recovers the 104 mm baseline and 1.31 deg rotation. No ROS needed.
+The first renders a checkerboard into two virtual cameras with known geometry and checks
+that `calib_compute.py` recovers the 104 mm baseline and 1.31 deg rotation. The second
+simulates a darker, flatter right camera and checks that normalization brings it back in
+line with the left (mean lightness difference 49 -> 0.4). Neither needs ROS.
 
 ## Tools
 
 - `scripts/sync_check.py`: prints the timestamp difference between left and right frames.
+- `scripts/stereo_image_ops.py`: normalization and preview functions used by `stereo_capture.py` (keep the two files together).
 
 ## Next steps
 
