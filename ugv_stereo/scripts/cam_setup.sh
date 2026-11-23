@@ -1,6 +1,6 @@
 #!/bin/bash
-# Lock camera settings so the two images stay consistent for stereo matching.
-# Run AFTER stereo_capture.py has opened the cameras (opening resets controls).
+# Set the cameras by hand. Not needed when stereo_capture.py is running: it applies
+# these settings itself (see the README). Useful for checking the cameras on their own.
 #
 # Notes:
 #  - Focus must stay fixed: autofocus changes the focal length and breaks calibration.

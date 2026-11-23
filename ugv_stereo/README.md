@@ -7,8 +7,8 @@ ahead, for following furrows between raised crop rows.
 ```
 2x C920 (USB) ─▶ stereo_capture.py ─▶ stereo_image_proc ─▶ /disparity, /points2
                   (sync, normalize)    (rectify + SGBM)          │
-                        ▲                                        ▼
-                  cam_setup.sh                       RViz / Foxglove / furrow detector
+   (camera settings,                                     ▼
+    gain matching)                           RViz / Foxglove / furrow detector
 ```
 
 - [Setup](#setup)
@@ -69,9 +69,10 @@ size sets the scale of every distance.
 ### 1. Start the cameras
 
 ```bash
-python3 scripts/stereo_capture.py          # terminal 1
-./scripts/cam_setup.sh                     # terminal 2, after "stereo capture running"
+python3 scripts/stereo_capture.py
 ```
+
+Wait for `camera settings applied` in its output before capturing.
 
 ### 2. Capture images
 
@@ -128,17 +129,14 @@ re-processed with different options without capturing again.
 Run each step in its own terminal, in this order:
 
 ```bash
-# 1. synchronized capture (add -p normalize:=true to normalize, see below)
+# 1. synchronized capture; applies the camera settings itself
 python3 scripts/stereo_capture.py
 
-# 2. lock camera settings: every time after step 1 starts
-./scripts/cam_setup.sh
-
-# 3. rectification, disparity and point cloud
+# 2. rectification, disparity and point cloud
 ros2 launch stereo_image_proc stereo_image_proc.launch.py \
   left_namespace:=/stereo_sync/left right_namespace:=/stereo_sync/right approximate_sync:=True
 
-# 4. load the tuned matcher settings
+# 3. load the tuned matcher settings
 ros2 param load /disparity_node config/disparity_params.yaml
 ```
 
@@ -148,6 +146,30 @@ Check that both cameras are running at about 15 Hz:
 ros2 topic hz /stereo_sync/left/image_raw
 ```
 
+### Camera settings
+
+The cameras reset their settings to automatic exposure whenever a program opens them,
+so `stereo_capture.py` handles the settings itself:
+
+1. **Once the cameras are streaming**, it fixes focus and sets manual exposure, gain,
+   white balance and the 50 Hz flicker filter, then reads back what each camera actually
+   accepted. You'll see `camera settings applied` in its output.
+2. **Every 2 seconds** it checks them again, and re-applies them if a camera has changed
+   anything, logging `... changed exposure_auto; re-applying`.
+3. **Gain matching** (`match_gain`, on by default) adjusts the right camera's gain once a
+   second so its brightness matches the left camera's. The left camera stays on fixed
+   settings. This keeps the pair matched as lighting changes, indoors or out.
+
+Exposure and gain can be changed while it runs:
+
+```bash
+ros2 param set /stereo_capture left_exposure 200
+ros2 param set /stereo_capture right_gain 160     # turn match_gain off first, or it will adjust this
+```
+
+`scripts/cam_setup.sh` is no longer needed; it's kept for setting the cameras by hand
+when `stereo_capture.py` isn't running.
+
 ### Viewing the output
 
 | What | Command |
@@ -155,6 +177,7 @@ ros2 topic hz /stereo_sync/left/image_raw
 | Disparity (colour = distance) | `ros2 run image_view disparity_view --ros-args -r image:=/disparity` |
 | Camera images, rectified images | `ros2 run rqt_image_view rqt_image_view`, then pick a topic |
 | Both cameras side by side | start step 1 with `-p preview_window:=true` |
+| What the cameras are set to | `v4l2-ctl -d /dev/cam_right -C exposure_auto,exposure_absolute,gain` |
 | 3D point cloud | `rviz2`: set Fixed Frame to `stereo_left_optical`, add PointCloud2 on `/points2` (Size 0.01, Color Transformer RGB8) |
 | Distance to a point | in RViz use Publish Point and run `ros2 topic echo /clicked_point`; `z` is the forward distance in metres |
 
@@ -168,10 +191,21 @@ and contrast even with matched settings. Normalization makes them consistent bef
 matching:
 
 1. **Histogram matching** remaps the right image's brightness onto the left's.
-2. **CLAHE** applies the same local contrast boost to both, bringing out texture in dim and plain areas.
+2. **CLAHE** (off by default) applies the same local contrast boost to both, bringing out
+   texture in dim and plain areas.
 
 It works on lightness only, so the point cloud keeps its colour, and it changes
 brightness only, not geometry, so calibration is unaffected.
+
+Normalization corrects small remaining differences. It can't rescue a badly exposed
+camera: stretching a nearly black image mostly amplifies noise. So the stretch is limited
+by `max_stretch`, and if it hits the limit you'll see a warning to fix the exposure or gain
+instead. Gain matching usually keeps the raw images close enough that this never happens.
+
+CLAHE adjusts each tile of the image separately. With small tiles, the same object can
+land in different tiles in the left and right images and be adjusted differently, which
+hurts matching. If you use it, keep the tiles large (`clahe_tiles` 2) and the clip gentle
+(`clahe_clip` 1.5).
 
 ```bash
 python3 scripts/stereo_capture.py --ros-args -p normalize:=true -p preview_window:=true
@@ -218,10 +252,20 @@ while running with `ros2 param set /stereo_capture name value`.
 | `fps` | `30` | camera frame rate requested |
 | `publish_every` | `1` | publish every Nth captured pair (*live*) |
 | `camera_info_dir` | `~/.ros/camera_info` | where `left.yaml` and `right.yaml` are read from |
-| `normalize` | `false` | histogram matching + CLAHE before publishing (*live*) |
-| `clahe_clip` | `2.0` | CLAHE strength; `0` disables, higher = more contrast and noise (*live*) |
-| `clahe_tiles` | `8` | CLAHE grid size (*live*) |
+| `apply_settings` | `true` | apply and keep checking the camera settings below |
+| `left_exposure` / `right_exposure` | `300` / `312` | exposure in units of 100 µs; keep under ~330 for 30 fps (*live*) |
+| `left_gain` / `right_gain` | `100` / `100` | gain, 0–255; the right one is adjusted automatically while `match_gain` is on (*live*) |
+| `match_gain` | `true` | adjust the right camera's gain to match the left camera's brightness (*live*) |
+| `white_balance` | `5000` | white balance in kelvin, both cameras (*live*) |
+| `focus` | `0` | fixed focus position, both cameras; 0 = far (*live*) |
+| `brightness` | `128` | camera brightness control, both cameras (*live*) |
+| `power_line_frequency` | `1` | flicker filter: 1 = 50 Hz mains, 2 = 60 Hz (*live*) |
+| `settings_check_sec` | `2.0` | how often to check the settings; 0 disables checking |
+| `normalize` | `false` | histogram matching (+ CLAHE if enabled) before publishing (*live*) |
 | `hist_match` | `true` | histogram-match right to left when normalizing (*live*) |
+| `max_stretch` | `2.0` | most contrast stretch histogram matching may apply (*live*) |
+| `clahe_clip` | `0.0` | CLAHE strength; `0` disables, try `1.5` (*live*) |
+| `clahe_tiles` | `2` | CLAHE grid size; keep it small so tiles stay large (*live*) |
 | `preview` | `false` | publish the side-by-side view on `/stereo_sync/preview` (*live*) |
 | `preview_window` | `false` | show the side-by-side view in a window (`n` normalize, `l` lines) |
 | `preview_lines` | `true` | horizontal guide lines on the preview (*live*) |
@@ -230,20 +274,13 @@ while running with `ros2 param set /stereo_capture name value`.
 Published topics: `/stereo_sync/{left,right}/image_raw`, `/stereo_sync/{left,right}/camera_info`,
 and `/stereo_sync/preview` when enabled.
 
-### `cam_setup.sh`
-
-Locks focus (fixed), exposure, gain, white balance (5000 K) and mains-flicker filtering
-(50 Hz). Per-camera exposure and gain are set in the last two lines:
-
-```bash
-set_cam /dev/cam_left  300 100   # exposure (units of 100 µs), gain
-set_cam /dev/cam_right 312 100
-```
-
-Match the two images' brightness with **gain** rather than exposure. Keep exposure
-under ~330 (33 ms) to hold 30 fps. The newer C920 (right) only accepts certain exposure
-values (…, 78, 156, 312, 625) and rounds others down. For 60 Hz mains, change
-`power_line_frequency=1` to `2`.
+Notes on exposure and gain:
+- Exposure sets motion blur and frame rate, so pick it for the conditions: shorter
+  outdoors and when driving fast, longer in dim rooms (up to ~330).
+- Use **gain** to match the two cameras' brightness; that's what `match_gain` does.
+- The newer C920 (right) only accepts certain exposure values (…, 78, 156, 312, 625)
+  and rounds others down. The log tells you when that happens
+  (`exposure_absolute: requested 300, camera uses 156`).
 
 ### Matcher (`config/disparity_params.yaml`)
 
@@ -286,9 +323,10 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 
 | File | Purpose |
 |---|---|
-| `scripts/stereo_capture.py` | synchronized capture, normalization, preview |
+| `scripts/stereo_capture.py` | synchronized capture, camera settings, gain matching, normalization, preview |
+| `scripts/camera_controls.py` | camera settings and gain matching through `v4l2-ctl`; must sit next to `stereo_capture.py` |
 | `scripts/stereo_image_ops.py` | normalization and preview functions; must sit next to `stereo_capture.py` |
-| `scripts/cam_setup.sh` | camera settings |
+| `scripts/cam_setup.sh` | sets the cameras by hand, when `stereo_capture.py` isn't running |
 | `scripts/calib_capture.py`, `scripts/calib_compute.py` | two-stage calibration |
 | `scripts/sync_check.py` | prints the timestamp difference between left and right frames |
 | `config/disparity_params.yaml` | tuned matcher settings |
@@ -296,10 +334,11 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 
 ```bash
 python3 tests/test_calibration_synthetic.py   # calibration recovers a known 104 mm, 1.31° geometry
-python3 tests/test_normalize.py               # normalization corrects a simulated darker right camera
+python3 tests/test_normalize.py               # normalization corrects a darker right camera; stretch is limited
+python3 tests/test_camera_controls.py         # settings, reset detection and gain matching on simulated C920s
 ```
 
-Neither test needs ROS or the cameras.
+None of the tests need ROS or the cameras.
 
 ---
 
@@ -308,8 +347,11 @@ Neither test needs ROS or the cameras.
 | Symptom | Likely cause and fix |
 |---|---|
 | `cannot open /dev/cam_left` | udev links missing (`ls -l /dev/cam_*`), or another program has the camera (`pkill -f usb_cam`) |
-| Frame rate well below 15 Hz | `cam_setup.sh` not run after starting capture (`exposure_auto_priority` back at 1), or exposure too long |
-| One image much darker | different camera revisions: adjust `gain` in `cam_setup.sh`, or turn on `normalize` |
+| No `camera settings applied` in the log | `v4l2-ctl` missing (`sudo apt install v4l-utils`), or `apply_settings` is false |
+| Frame rate well below 15 Hz | exposure too long for 30 fps: lower `left_exposure` / `right_exposure` below ~330 |
+| One image much darker | check `match_gain` is on; if the log says the right camera is at maximum gain, raise `right_exposure` |
+| Normalized image grainy, warning about contrast stretch | the raw images are too far apart: fix exposure or gain, don't rely on normalization |
+| Settings keep being re-applied | another program is changing the camera (e.g. a leftover `usb_cam` or `cam_setup.sh`): stop it |
 | `v4l2-ctl ... Invalid or incomplete multibyte` | that control is inactive because its auto mode is on; set the auto control first |
 | Calibrator window stays blank | left and right timestamps don't pair: use `stereo_capture.py`, check with `scripts/sync_check.py` |
 | Calibration fails checks | not enough coverage at the image edges or too few tilted boards: capture more and recompute |
@@ -345,8 +387,19 @@ rotation between cameras 2.98°, and depth within a few centimetres of a tape me
 - Exposure, gain and white balance must be manual and matched, or patches look different
   to the matcher.
 - `exposure_auto_priority` must be 0, or the cameras drop their frame rate in dim light.
-- `usb_cam` and OpenCV reset these controls when they open the camera, so `cam_setup.sh`
-  has to run after the capture node starts.
+- The cameras reset these controls when a program opens them. A separate settings script
+  was fragile (run it too early and it's silently undone), so `stereo_capture.py` now applies
+  the settings once streaming starts and checks them every 2 seconds.
+- The two camera revisions need different gain for the same brightness, and the right
+  amount changes with the lighting (day versus evening). Fixed values left the right image
+  much darker at night; automatic gain matching keeps them aligned.
+
+**Normalization only fixes small differences.** With one camera badly underexposed,
+histogram matching stretched a nearly black image to match the other, which mostly
+amplified sensor noise and JPEG artefacts, and CLAHE amplified it further. The stretch is
+now limited and the raw brightness is matched with gain at the camera instead. CLAHE with
+small tiles can also hurt matching, because the same object falls in different tiles in
+the two images; it's off by default.
 
 **Gaps in the depth image are expected.**
 - Plain, dark and glossy surfaces give nothing to match.

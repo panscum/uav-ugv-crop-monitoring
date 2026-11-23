@@ -52,6 +52,17 @@ def main():
     assert l_out.shape == left.shape and l_out.dtype == np.uint8
     assert r_out.shape == right.shape and r_out.dtype == np.uint8
 
+    # badly underexposed right camera (like a camera whose settings were reset):
+    # the stretch must be limited instead of amplifying noise 8x
+    dark = np.clip(np.roll(left, -20, axis=1).astype(np.float32) * 0.12, 0, 255).astype(np.uint8)
+    norm = Normalizer(clahe_clip=0, hist_match=True, hist_smooth=1.0, max_stretch=2.0)
+    _, d_out = norm(left, dark)
+    grow = lightness(d_out)[overlap].std() / lightness(dark)[overlap].std()
+    print(f'dark right camera: wanted {norm.stretch:.1f}x stretch, limited={norm.limited}, '
+          f'contrast grew {grow:.2f}x')
+    assert norm.limited and norm.stretch > 4
+    assert grow < 2.3, grow
+
     pv = make_preview((left, right), (l_out, r_out), lines=True, scale=0.5)
     assert pv.shape == (480, 640, 3), pv.shape            # 2x2 grid of 640x480 at half size
     pv = make_preview((left, right), None, lines=False, scale=1.0)
