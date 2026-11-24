@@ -4,6 +4,7 @@
   ros2 launch launch/stereo.launch.py outdoor:=true         # outdoors, automatic exposure
   ros2 launch launch/stereo.launch.py camera_z:=0.45 camera_pitch_deg:=20
   ros2 launch launch/stereo.launch.py replay:=true          # process a recording (see README)
+  ros2 launch launch/stereo.launch.py low_power:=true       # ~5 Hz depth on the little cores (battery)
 
 Starts:
   - stereo_capture.py with config/capture_indoor.yaml or capture_outdoor.yaml
@@ -56,24 +57,35 @@ def generate_launch_description():
         DeclareLaunchArgument('foxglove', default_value='true'),
         DeclareLaunchArgument('replay', default_value='false',
                               description='process a recording instead of the live cameras'),
+        DeclareLaunchArgument('low_power', default_value='false',
+                              description='depth at ~5 Hz on the low-power A55 cores only, to cut current draw'),
     ]
     live, replay = UnlessCondition(arg('replay')), IfCondition(arg('replay'))
+    low_power = PythonExpression(["'", arg('low_power'), "'.lower() == 'true'"])
 
     capture_params = PythonExpression([
         "'", os.path.join(CONFIG, 'capture_outdoor.yaml'), "' if '", arg('outdoor'),
         "'.lower() == 'true' else '", os.path.join(CONFIG, 'capture_indoor.yaml'), "'"])
     capture = ExecuteProcess(
-        cmd=['python3', os.path.join(SCRIPTS, 'stereo_capture.py'), '--ros-args', '--params-file', capture_params],
+        # low_power: publish every 3rd pair (~5 Hz), so everything downstream does a third of the work
+        cmd=['python3', os.path.join(SCRIPTS, 'stereo_capture.py'), '--ros-args', '--params-file', capture_params,
+             '-p', ['publish_every:=', PythonExpression(["'3' if ", low_power, " else '1'"])]],
         name='stereo_capture', output='screen', condition=live)
     decompress = ExecuteProcess(cmd=['python3', os.path.join(SCRIPTS, 'bag_decompress.py')],
                                 name='bag_decompress', output='screen', condition=replay)
 
-    use_sip = IfCondition(PythonExpression(["'", arg('matcher'), "' == 'stereo_image_proc'"]))
-    use_depth = UnlessCondition(PythonExpression(["'", arg('matcher'), "' == 'stereo_image_proc'"]))
+    is_sip = PythonExpression(["'", arg('matcher'), "' == 'stereo_image_proc'"])
+    use_sip = IfCondition(is_sip)
+    use_depth = UnlessCondition(is_sip)
 
-    depth = ExecuteProcess(
-        cmd=['python3', os.path.join(SCRIPTS, 'stereo_depth.py'), '--ros-args', '--params-file', arg('depth_params')],
-        name='stereo_depth', output='screen', condition=use_depth)
+    depth_cmd = ['python3', os.path.join(SCRIPTS, 'stereo_depth.py'), '--ros-args', '--params-file', arg('depth_params')]
+    depth = ExecuteProcess(cmd=depth_cmd, name='stereo_depth', output='screen',
+                           condition=IfCondition(PythonExpression(['not ', is_sip, ' and not ', low_power])))
+    # low_power: run the matcher on the four A55 cores (cpu0-3) only. They use far less
+    # power than the A76 cores (cpu4-7), which can then stay idle at their lowest clock.
+    depth_low = ExecuteProcess(cmd=['taskset', '-c', '0-3'] + depth_cmd + ['-p', 'threads:=4'],
+                               name='stereo_depth', output='screen',
+                               condition=IfCondition(PythonExpression(['not ', is_sip, ' and ', low_power])))
 
     stereo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -104,7 +116,7 @@ def generate_launch_description():
     remote = ExecuteProcess(cmd=['python3', os.path.join(SCRIPTS, 'remote_view.py')],
                             name='remote_view', output='screen', condition=IfCondition(arg('remote_view')))
 
-    actions = args + [capture, decompress, depth, stereo, load_params, tf_mount, tf_optical, remote]
+    actions = args + [capture, decompress, depth, depth_low, stereo, load_params, tf_mount, tf_optical, remote]
     try:
         get_package_share_directory('foxglove_bridge')
         actions.append(Node(package='foxglove_bridge', executable='foxglove_bridge', name='foxglove_bridge',
