@@ -610,6 +610,7 @@ None of the tests need ROS or the cameras.
 | Points below the floor | reflections on shiny floors; filter points below the ground plane |
 | `ros2 param set` type error | give decimal parameters as decimals (`5.0`) |
 | Outdoors the image is white or the log says auto exposure is at its limits | check `outdoor:=true` was given; in very bright sun lower `target_brightness` |
+| `/points2` works in Foxglove/RViz but a node subscribing to it gets nothing | the node asks for best-effort delivery, which silently drops multi-MB messages; subscribe with reliable delivery (as `remote_view.py` and the corridor follower do). Check with `ros2 topic echo /points2 --qos-reliability best_effort --field header.stamp` |
 | Remote view stutters | close panels showing full-size topics; lower `max_points` or `rate` in `remote_view.py`; use 5 GHz Wi-Fi |
 | `could not load disparity settings` at launch | only with `matcher:=stereo_image_proc`: it didn't start; check its output for errors |
 | `stereo_left_optical` appears twice / TF errors | another `static_transform_publisher` started by hand is still running: stop it, the launch file publishes the camera position |
@@ -667,6 +668,12 @@ the two images; it's off by default.
   doesn't see that strip.
 - Thin slivers next to object edges are visible to only one camera.
 - Textured ground (soil, straw) fills in far better than a lab.
+
+**Large messages need reliable delivery.** A full point cloud is about 4.9 MB. Nodes
+that subscribed to it with best-effort delivery (the usual sensor-data setting) received
+nothing at all, while Foxglove and RViz, which subscribe reliably, showed it fine: with
+best effort, one lost network fragment discards the whole message. Subscribers to
+`/points2` and other large topics use reliable delivery, keeping only the newest message.
 
 **Depth error grows with distance squared.** With this baseline, a 0.5 px matching error
 is about 1 cm at 1 m, 3 cm at 2 m and 7 cm at 3 m. The useful range is roughly

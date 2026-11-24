@@ -27,12 +27,16 @@ from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import Float32, Float32MultiArray
 
 from corridor_geometry import Params, Steering, estimate
 from corridor_view import draw
+
+# Reliable, newest message only: best-effort delivery silently drops large
+# point clouds (several MB), so the follower would receive nothing.
+LATEST_RELIABLE = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.RELIABLE)
 
 STATE_FIELDS = ['valid', 'offset_m', 'heading_deg', 'left_wall_m', 'right_wall_m', 'width_m', 'angular_rad_s']
 CONTROL_PARAMS = {'k_offset', 'k_heading', 'max_angular', 'smoothing', 'speed', 'drive'}
@@ -73,7 +77,7 @@ class CorridorFollower(Node):
         self.steer_pub = self.create_publisher(Float32, '/corridor/steering', 10)
         self.state_pub = self.create_publisher(Float32MultiArray, '/corridor/state', 10)
         self.debug_pub = self.create_publisher(Image, '/corridor/debug_image', 2)
-        self.create_subscription(PointCloud2, cloud_topic, self.on_cloud, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, cloud_topic, self.on_cloud, LATEST_RELIABLE)
         self.create_timer(0.1, self.watchdog)
         self.get_logger().info(
             f'corridor follower listening on {cloud_topic}; drive={self.drive}, speed={self.speed} m/s')

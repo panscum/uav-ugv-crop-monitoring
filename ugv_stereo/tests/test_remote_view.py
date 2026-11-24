@@ -44,6 +44,17 @@ def main():
     kept = np.frombuffer(data, dtype=pts.dtype)
     assert np.isfinite(kept['x']).all(), 'NaN points must be dropped'
     print(f'point cloud: {n * step / 1e6:.1f} MB -> {len(data) / 1e6:.2f} MB ({count} points)')
+    # the cloud exactly as stereo_depth.py packs it: organized 640x480, 16-byte x,y,z,rgb, NaN = no depth
+    from stereo_depth_ops import CLOUD_DTYPE, pack_cloud
+    xyz = rng.normal(size=(480, 640, 3)).astype(np.float32)
+    xyz[:, :128] = np.nan                                   # blind strip on the left
+    xyz[200:300] = np.nan
+    bgr = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+    cloud = pack_cloud(xyz, bgr)
+    data, count = thin_cloud(cloud.tobytes(), CLOUD_DTYPE.itemsize, CLOUD_DTYPE.fields['x'][1], 15000, rng)
+    kept = np.frombuffer(data, dtype=CLOUD_DTYPE)
+    assert count == 15000 and np.isfinite(kept['x']).all()
+    print(f'stereo_depth.py cloud: {cloud.nbytes / 1e6:.1f} MB -> {len(data) / 1e6:.2f} MB ({count} points)')
     print('OK: remote view reductions behave as expected')
 
 

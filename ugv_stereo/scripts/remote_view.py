@@ -17,11 +17,16 @@ import time
 import rclpy
 from cv_bridge import CvBridge
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage, Image, PointCloud2
 from stereo_msgs.msg import DisparityImage
 
 from remote_view_ops import colorize_disparity, encode_jpeg, thin_cloud
+
+# Reliable, newest message only. Best-effort delivery (the usual sensor-data
+# setting) silently drops large messages such as a 4.9 MB point cloud: if any
+# network fragment is lost, the whole message is discarded.
+LATEST_RELIABLE = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.RELIABLE)
 
 
 class RemoteView(Node):
@@ -39,9 +44,9 @@ class RemoteView(Node):
         self.left_pub = self.create_publisher(CompressedImage, '/remote/left/compressed', 2)
         self.disp_pub = self.create_publisher(CompressedImage, '/remote/disparity/compressed', 2)
         self.cloud_pub = self.create_publisher(PointCloud2, '/remote/points', 2)
-        self.create_subscription(Image, '/stereo_sync/left/image_raw', self.on_left, qos_profile_sensor_data)
-        self.create_subscription(DisparityImage, '/disparity', self.on_disparity, qos_profile_sensor_data)
-        self.create_subscription(PointCloud2, '/points2', self.on_cloud, qos_profile_sensor_data)
+        self.create_subscription(Image, '/stereo_sync/left/image_raw', self.on_left, LATEST_RELIABLE)
+        self.create_subscription(DisparityImage, '/disparity', self.on_disparity, LATEST_RELIABLE)
+        self.create_subscription(PointCloud2, '/points2', self.on_cloud, LATEST_RELIABLE)
         self.get_logger().info('remote view running: /remote/left/compressed, '
                                '/remote/disparity/compressed, /remote/points')
 
