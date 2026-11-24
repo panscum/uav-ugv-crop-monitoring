@@ -5,9 +5,9 @@ Stereo depth for the UGV from two Logitech C920 webcams on an Orange Pi 5 Plus
 ahead, for following furrows between raised crop rows.
 
 ```
-2x C920 (USB) ─▶ stereo_capture.py ─▶ stereo_image_proc ─▶ /disparity, /points2
-                  (sync, normalize)    (rectify + SGBM)          │
-   (camera settings,                                     ▼
+2x C920 (USB) ─▶ stereo_capture.py ─▶ stereo_depth.py ─▶ /disparity, /points2
+                  (sync, normalize)    (rectify + SGBM,         │
+   (camera settings,                    multithreaded)          ▼
     gain matching)                           RViz / Foxglove / furrow detector
 ```
 
@@ -166,17 +166,15 @@ Run each step in its own terminal, in this order:
 python3 scripts/stereo_capture.py
 
 # 2. rectification, disparity and point cloud
-ros2 launch stereo_image_proc stereo_image_proc.launch.py \
-  left_namespace:=/stereo_sync/left right_namespace:=/stereo_sync/right approximate_sync:=True
-
-# 3. load the tuned matcher settings
-ros2 param load /disparity_node config/disparity_params.yaml
+python3 scripts/stereo_depth.py --ros-args --params-file config/stereo_depth.yaml
 ```
 
-Check that both cameras are running at about 15 Hz:
+`stereo_depth.py` logs its rate and coverage every 10 s; expect about 13–14 Hz and
+~80% of usable pixels with depth (`13.9 Hz, 65 ms per frame, 79% of usable pixels have depth`).
+Check that the cameras are running at about 15 Hz:
 
 ```bash
-ros2 topic hz /stereo_sync/left/image_raw
+ros2 topic hz /stereo_sync/left/camera_info
 ```
 
 and that the calibration still fits (expect PASS):
@@ -184,6 +182,33 @@ and that the calibration still fits (expect PASS):
 ```bash
 python3 scripts/rect_check.py
 ```
+
+### `stereo_depth.py` or `stereo_image_proc`
+
+`stereo_depth.py` does what `stereo_image_proc` does (rectify, SGBM disparity, point
+cloud) and publishes the same topics (`/disparity`, `/points2`,
+`/stereo_sync/left/image_rect_color`), so everything downstream works with either. The
+difference is the matcher mode: `stereo_image_proc` can only run OpenCV SGBM on one CPU
+core, while `stereo_depth.py` uses its multithreaded 3-way mode on all eight. Measured on
+the Orange Pi 5 Plus with the same settings and the same coverage:
+
+| | Matcher alone | Whole pipeline |
+|---|---|---|
+| `stereo_image_proc`, `full_dp: true` | 287 ms | ~3 Hz |
+| `stereo_image_proc`, `full_dp: false` | 175 ms | ~4 Hz |
+| `stereo_depth.py` (3-way) | 40 ms | ~14 Hz |
+
+It also drops pixels pinned at the top of the disparity range, which are objects closer
+than the minimum distance and otherwise show up as wrong points. To use
+`stereo_image_proc` instead (for example, to compare):
+
+```bash
+ros2 launch stereo_image_proc stereo_image_proc.launch.py \
+  left_namespace:=/stereo_sync/left right_namespace:=/stereo_sync/right approximate_sync:=True
+ros2 param load /disparity_node config/disparity_params.yaml
+```
+
+Don't run both at once: they publish the same topics.
 
 ### Camera settings
 
@@ -251,7 +276,7 @@ python3 scripts/stereo_capture.py --ros-args -p normalize:=true -p preview_windo
 ```
 
 Normalization happens inside `stereo_capture.py` before publishing, so **everything
-downstream uses the normalized images automatically**: `stereo_image_proc`, RViz,
+downstream uses the normalized images automatically**: `stereo_depth.py`, RViz,
 Foxglove and `calib_capture.py`. Nothing else needs changing.
 
 To compare, toggle it while watching the disparity view: press `n` in the preview window, or
@@ -321,14 +346,22 @@ Notes on exposure and gain:
   and rounds others down. The log tells you when that happens
   (`exposure_absolute: requested 300, camera uses 156`).
 
-### Matcher (`config/disparity_params.yaml`)
+### Matcher (`config/stereo_depth.yaml`)
 
-Tune live with `ros2 run rqt_reconfigure rqt_reconfigure` → `disparity_node`, then save
-with `ros2 param dump /disparity_node > config/disparity_params.yaml`.
+`stereo_depth.py` reads `config/stereo_depth.yaml`. Every setting can be changed live,
+e.g. `ros2 param set /stereo_depth uniqueness_ratio 10.0`, or with
+`ros2 run rqt_reconfigure rqt_reconfigure` → `stereo_depth`. Save what you tuned with
+`ros2 param dump /stereo_depth > config/stereo_depth.yaml`.
+`config/disparity_params.yaml` holds the same matcher settings for `stereo_image_proc`
+(`/disparity_node`); keep the two in step if you use both.
 
 | Parameter | Value | Description |
 |---|---|---|
-| `stereo_algorithm` | `1` | 1 = SGBM (denser), 0 = block matching (faster) |
+| `sgbm_mode` | `3way` | `3way` multithreaded (fastest); `sgbm` 5 directions and `hh` 8 directions run on one core (`stereo_depth.py` only) |
+| `drop_saturated` | `true` | drop pixels pinned at the top of the range: objects closer than the minimum distance (`stereo_depth.py` only) |
+| `max_depth` | `10.0` | m; points further away are left out of `/points2`, 0 keeps all (`stereo_depth.py` only) |
+| `threads` | `0` | OpenCV threads, 0 = all cores (`stereo_depth.py` only, set at startup) |
+| `stereo_algorithm` | `1` | 1 = SGBM (denser), 0 = block matching (faster) (`stereo_image_proc` only) |
 | `correlation_window_size` | `11` | matching patch size; larger fills plain areas but blurs edges |
 | `P1` / `P2` | `968.0` / `3872.0` | smoothness penalties; keep at 8·window² and 32·window² |
 | `disparity_range` | `128` | search range in pixels; sets the minimum distance and the width of the blind strip on the left |
@@ -336,7 +369,7 @@ with `ros2 param dump /disparity_node > config/disparity_params.yaml`.
 | `uniqueness_ratio` | `5.0` | rejects ambiguous matches; lower fills more, higher is stricter |
 | `speckle_size` / `speckle_range` | `50` / `4` | removes small isolated blobs |
 | `disp12_max_diff` | `2` | left-right consistency check |
-| `full_dp` | `false` | `true` runs full 8-direction SGBM: more CPU for little gain (on the Orange Pi, ~3 Hz vs ~4 Hz disparity, coverage 65% either way) |
+| `full_dp` | `false` | `true` runs full 8-direction SGBM: more CPU for little gain (on the Orange Pi, ~3 Hz vs ~4 Hz disparity, coverage 65% either way) (`stereo_image_proc` only) |
 
 Decimal parameters must be given as decimals (`5.0`, not `5`) when using `ros2 param set`.
 
@@ -369,7 +402,10 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 | `scripts/calib_capture.py`, `scripts/calib_compute.py` | two-stage calibration |
 | `scripts/sync_check.py` | prints the timestamp difference between left and right frames |
 | `scripts/rect_check.py` | checks the installed calibration still fits the cameras (rectified row offset) |
-| `config/disparity_params.yaml` | tuned matcher settings |
+| `scripts/stereo_depth.py` | rectification, disparity and point cloud (multithreaded SGBM); replaces `stereo_image_proc` |
+| `scripts/stereo_depth_ops.py` | rectification, matcher and point cloud functions; must sit next to `stereo_depth.py` |
+| `config/stereo_depth.yaml` | tuned matcher settings for `stereo_depth.py` |
+| `config/disparity_params.yaml` | the same matcher settings for `stereo_image_proc` |
 | `udev/99-stereo.rules` | `/dev/cam_left` and `/dev/cam_right` |
 
 ```bash
@@ -377,6 +413,7 @@ python3 tests/test_calibration_synthetic.py   # calibration recovers a known 104
 python3 tests/test_normalize.py               # normalization corrects a darker right camera; stretch is limited
 python3 tests/test_camera_controls.py         # settings, reset detection and gain matching on simulated C920s
 python3 tests/test_rect_check.py              # rect_check passes a calibrated pair and fails a camera tilted 2°
+python3 tests/test_stereo_depth.py            # depth of a rendered wall and box; 3-way agrees with slower SGBM modes
 ```
 
 None of the tests need ROS or the cameras.
