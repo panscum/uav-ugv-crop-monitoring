@@ -336,7 +336,7 @@ with `ros2 param dump /disparity_node > config/disparity_params.yaml`.
 | `uniqueness_ratio` | `5.0` | rejects ambiguous matches; lower fills more, higher is stricter |
 | `speckle_size` / `speckle_range` | `50` / `4` | removes small isolated blobs |
 | `disp12_max_diff` | `2` | left-right consistency check |
-| `full_dp` | `true` | full 8-direction SGBM; better quality, more CPU |
+| `full_dp` | `false` | `true` runs full 8-direction SGBM: more CPU for little gain (on the Orange Pi, ~3 Hz vs ~4 Hz disparity, coverage 65% either way) |
 
 Decimal parameters must be given as decimals (`5.0`, not `5`) when using `ros2 param set`.
 
