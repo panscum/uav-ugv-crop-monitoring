@@ -67,7 +67,11 @@ def mono(name, img_pts, objp, size, flags):
     print(f'\n[{name}] {len(img_pts)} images, RMS reprojection error {rms:.3f} px')
     print(f'  fx={K[0,0]:.1f} fy={K[1,1]:.1f} cx={K[0,2]:.1f} cy={K[1,2]:.1f}')
     print(f'  distortion k1={D.ravel()[0]:.4f} k2={D.ravel()[1]:.4f}')
-    print(f'  boards tilted >25 deg: {sum(t > 25 for t in tilts)} of {len(tilts)}')
+    tilted = sum(t > 25 for t in tilts)
+    print(f'  boards tilted >25 deg: {tilted} of {len(tilts)}')
+    if tilted < 8:
+        print('  note: fewer than 8 strongly tilted boards; the focal length is less certain. '
+              'Capture more poses tilted 30-45 deg.')
     print('  coverage (3x3 grid, # = has corners):')
     for r in hit:
         print('    ' + ' '.join('#' if v else '.' for v in r))

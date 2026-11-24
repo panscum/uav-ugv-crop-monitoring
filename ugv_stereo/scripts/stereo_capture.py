@@ -114,6 +114,7 @@ class StereoCapture(Node):
         self.cams = {s['name']: s['settings'] for s in self.sides}
         self.preview_pub = self.create_publisher(Image, '/stereo_sync/preview', 2)
         self.bridge = CvBridge()
+        self.check_calibration(info_dir)
 
         self.frames = 0
         self.mean = {'left': None, 'right': None}   # running average brightness of raw frames
@@ -132,6 +133,27 @@ class StereoCapture(Node):
         self.get_logger().info(
             f'stereo capture running (camera settings={"on" if self.apply_settings else "off"}, '
             f'match_gain={self.match_gain}, normalize={self.normalize})')
+
+    def check_calibration(self, info_dir):
+        """Warn loudly when the calibration is missing or doesn't match the cameras.
+
+        Either problem otherwise shows up only later, as stereo_image_proc
+        producing no rectified images or a nonsense point cloud.
+        """
+        for s in self.sides:
+            path = os.path.join(info_dir, s['name'] + '.yaml')
+            info, cap = s['info'], s['cap']
+            size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+            if not any(info.k):
+                self.get_logger().error(
+                    f'no calibration in {path}: camera_info will be empty and stereo_image_proc '
+                    'cannot rectify. Calibrate first (README: Calibration).')
+            elif (info.width, info.height) != size:
+                self.get_logger().error(
+                    f'{path} is for {info.width}x{info.height} but the {s["name"]} camera delivers '
+                    f'{size[0]}x{size[1]}: the depth will be wrong. Recalibrate at this resolution '
+                    'or set width/height to match.')
+        self.get_logger().info('to check the calibration still fits: python3 scripts/rect_check.py')
 
     # ---------------------------------------------------------------- parameters
     def on_params(self, params):

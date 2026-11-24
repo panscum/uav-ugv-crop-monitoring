@@ -76,7 +76,12 @@ Wait for `camera settings applied` in its output before capturing.
 
 ### 2. Capture images
 
+New images are added to `~/stereo/calib_imgs/` next to any already there, and
+`calib_compute.py` uses all of them. **Move old images away before recalibrating**, or
+images from the old camera positions get mixed in:
+
 ```bash
+[ -d ~/stereo/calib_imgs ] && mv ~/stereo/calib_imgs ~/stereo/calib_imgs_$(date +%Y%m%d_%H%M)
 python3 scripts/calib_capture.py
 ```
 
@@ -87,6 +92,7 @@ have already been captured.
 1. **Fill each camera's whole image with dots**, including all edges and corners. The
    board only needs to be visible to one camera for these.
 2. **Then about 20 poses seen by both cameras**, at 0.3–1 m, tilted 30–45° in every direction.
+   A board held flat-on to the cameras adds little; the tilted ones pin down the focal length.
 3. Aim for about 50 saves in total, then press `q`.
 
 Images are saved to `~/stereo/calib_imgs/`. Keys: `SPACE` save now, `a` auto-save on/off, `q` quit.
@@ -94,8 +100,12 @@ Images are saved to `~/stereo/calib_imgs/`. Keys: `SPACE` save now, `a` auto-sav
 ### 3. Compute
 
 ```bash
-python3 scripts/calib_compute.py --cols 6 --rows 9 --square 0.021 --alpha 1
+python3 scripts/calib_compute.py --cols 6 --rows 9 --square 0.021
 ```
+
+This uses the default `--alpha 0`, which crops the rectified images to valid pixels
+(rectified focal length about 670 px, as assumed in [Parameters](#parameters)). `--alpha 1`
+keeps the full view with black corners, but lowers the rectified focal length to about 550 px.
 
 It calibrates each lens on its own first, then the pair with the lenses locked. It
 prints a coverage map per camera, the stereo geometry and a PASS/FAIL list:
@@ -122,6 +132,29 @@ cp ~/.ros/camera_info/new/*.yaml ~/.ros/camera_info/
 Restart `stereo_capture.py` to load it. If a check fails, the saved images can be
 re-processed with different options without capturing again.
 
+### 5. Check it fits the cameras
+
+The checks above only show the calibration fits the images it was made from. With
+`stereo_capture.py` running and the cameras looking at a textured scene:
+
+```bash
+python3 scripts/rect_check.py
+```
+
+It matches features between the two cameras, rectifies them with the installed
+calibration and measures how far apart the rows are. A matched point must land on the
+same row in both rectified images, or the stereo matcher can't find it.
+
+| Result | Row offset | Meaning |
+|---|---|---|
+| PASS | < 1 px | the calibration fits |
+| WARN | 1–3 px | depth is degraded; check the mount, consider recalibrating |
+| FAIL | > 3 px | the cameras have moved since calibrating: recalibrate |
+
+**Run it whenever the cameras may have been knocked or remounted**, and before any
+session where depth matters. It also works on saved pairs:
+`python3 scripts/rect_check.py --images left.png right.png`.
+
 ---
 
 ## Running stereo vision
@@ -144,6 +177,12 @@ Check that both cameras are running at about 15 Hz:
 
 ```bash
 ros2 topic hz /stereo_sync/left/image_raw
+```
+
+and that the calibration still fits (expect PASS):
+
+```bash
+python3 scripts/rect_check.py
 ```
 
 ### Camera settings
@@ -329,6 +368,7 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 | `scripts/cam_setup.sh` | sets the cameras by hand, when `stereo_capture.py` isn't running |
 | `scripts/calib_capture.py`, `scripts/calib_compute.py` | two-stage calibration |
 | `scripts/sync_check.py` | prints the timestamp difference between left and right frames |
+| `scripts/rect_check.py` | checks the installed calibration still fits the cameras (rectified row offset) |
 | `config/disparity_params.yaml` | tuned matcher settings |
 | `udev/99-stereo.rules` | `/dev/cam_left` and `/dev/cam_right` |
 
@@ -336,6 +376,7 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 python3 tests/test_calibration_synthetic.py   # calibration recovers a known 104 mm, 1.31° geometry
 python3 tests/test_normalize.py               # normalization corrects a darker right camera; stretch is limited
 python3 tests/test_camera_controls.py         # settings, reset detection and gain matching on simulated C920s
+python3 tests/test_rect_check.py              # rect_check passes a calibrated pair and fails a camera tilted 2°
 ```
 
 None of the tests need ROS or the cameras.
@@ -356,6 +397,8 @@ None of the tests need ROS or the cameras.
 | Calibrator window stays blank | left and right timestamps don't pair: use `stereo_capture.py`, check with `scripts/sync_check.py` |
 | Calibration fails checks | not enough coverage at the image edges or too few tilted boards: capture more and recompute |
 | Flat surface looks tilted or curved | calibration is off, or the cameras moved since calibrating: recalibrate |
+| Sparse, speckled disparity although the scene is textured | the cameras moved since calibrating: run `scripts/rect_check.py`; if it fails, recalibrate |
+| `no calibration in ...` or `... is for WxH but the camera delivers ...` in the capture log | install a calibration, or recalibrate at the resolution you're capturing |
 | Distances consistently a few % off | wrong `--square`: measure the board and recompute |
 | Large grey areas | plain or dark surfaces, glare: add light, try `normalize`, lower `uniqueness_ratio`, raise `correlation_window_size` |
 | Points below the floor | reflections on shiny floors; filter points below the ground plane |
@@ -381,6 +424,13 @@ each image were never covered. The lens values came out different on every run (
 focal length 555, 625 and 666 px) and the stereo geometry was wrong by 3–8 cm. The
 two-stage approach (each lens on its own, then the pair) fixed it: epipolar error 0.17 px,
 rotation between cameras 2.98°, and depth within a few centimetres of a tape measure at ~1 m.
+
+**A calibration can pass every check and still be wrong for the cameras.** After the
+cameras were handled, the installed calibration still rectified its own images to 0.03 px,
+but live frames came out 46 px apart vertically (about 4° of relative pitch). Only ~28% of
+pixels got a depth and the point cloud was mostly noise. Nothing in the pipeline noticed,
+hence `scripts/rect_check.py`. A few degrees of movement is enough, so the cameras need a
+rigid mount and a quick check before each session.
 
 **Camera settings matter as much as calibration.**
 - Autofocus must be off: focusing changes the focal length and invalidates the calibration.
