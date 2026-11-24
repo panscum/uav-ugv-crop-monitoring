@@ -1,0 +1,19 @@
+# Settings for scripts/stereo_depth.py.
+#   python3 scripts/stereo_depth.py --ros-args --params-file config/stereo_depth.yaml
+# Same matcher settings as disparity_params.yaml (stereo_image_proc), plus the SGBM mode.
+# P1 = 8 * window^2, P2 = 32 * window^2 (change them together with the window size).
+/stereo_depth:
+  ros__parameters:
+    sgbm_mode: 3way                # 3way (multithreaded, fastest), sgbm, hh (8-direction), hh4
+    correlation_window_size: 11
+    P1: 968.0
+    P2: 3872.0
+    min_disparity: 0
+    disparity_range: 128           # min distance ~ f*B/range (~0.5 m); multiple of 16
+    uniqueness_ratio: 5.0
+    speckle_size: 50
+    speckle_range: 4
+    disp12_max_diff: 2
+    drop_saturated: true           # drop pixels pinned at the top of the range (closer than the min distance)
+    max_depth: 10.0                # m; points further away are dropped from /points2 (0 = keep all)
+    threads: 0                     # OpenCV threads; 0 = all cores

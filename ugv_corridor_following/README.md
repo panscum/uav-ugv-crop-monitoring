@@ -39,13 +39,11 @@ used to find the floor, and as a fallback when the floor can't be seen.
 ## Running
 
 ```bash
-# 1-3. the stereo pipeline (see ugv_stereo/README.md)
+# 1-2. the stereo pipeline (see ugv_stereo/README.md)
 python3 ../ugv_stereo/scripts/stereo_capture.py
-ros2 launch stereo_image_proc stereo_image_proc.launch.py \
-  left_namespace:=/stereo_sync/left right_namespace:=/stereo_sync/right approximate_sync:=True
-ros2 param load /disparity_node ../ugv_stereo/config/disparity_params.yaml
+python3 ../ugv_stereo/scripts/stereo_depth.py --ros-args --params-file ../ugv_stereo/config/stereo_depth.yaml
 
-# 4. the corridor follower
+# 3. the corridor follower
 python3 scripts/corridor_follower.py --ros-args --params-file config/corridor_params.yaml
 ```
 

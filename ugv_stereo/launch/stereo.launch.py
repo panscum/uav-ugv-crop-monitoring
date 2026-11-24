@@ -7,8 +7,9 @@
 
 Starts:
   - stereo_capture.py with config/capture_indoor.yaml or capture_outdoor.yaml
-  - stereo_image_proc (rectification, disparity, point cloud), then loads
-    config/disparity_params.yaml into it once it's running
+  - stereo_depth.py (rectification, disparity, point cloud; multithreaded SGBM)
+    with config/stereo_depth.yaml; or, with matcher:=stereo_image_proc,
+    stereo_image_proc with config/disparity_params.yaml loaded once it's running
   - the camera position on the robot (TF: base_link -> camera_link -> stereo_left_optical)
   - remote_view.py: small topics for viewing over Wi-Fi          (remote_view:=false to skip)
   - foxglove_bridge on port 8765, if installed                   (foxglove:=false to skip)
@@ -41,7 +42,12 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('outdoor', default_value='false',
                               description='use config/capture_outdoor.yaml (automatic exposure)'),
-        DeclareLaunchArgument('disparity_params', default_value=os.path.join(CONFIG, 'disparity_params.yaml')),
+        DeclareLaunchArgument('matcher', default_value='stereo_depth',
+                              description='stereo_depth (multithreaded, ~14 Hz) or stereo_image_proc (~4 Hz)'),
+        DeclareLaunchArgument('depth_params', default_value=os.path.join(CONFIG, 'stereo_depth.yaml'),
+                              description='settings for stereo_depth.py'),
+        DeclareLaunchArgument('disparity_params', default_value=os.path.join(CONFIG, 'disparity_params.yaml'),
+                              description='settings for stereo_image_proc'),
         DeclareLaunchArgument('camera_x', default_value='0.20', description='m, left lens ahead of the robot centre'),
         DeclareLaunchArgument('camera_y', default_value='0.05', description='m, left lens to the left of the centre line'),
         DeclareLaunchArgument('camera_z', default_value='0.30', description='m, left lens above the ground'),
@@ -62,15 +68,22 @@ def generate_launch_description():
     decompress = ExecuteProcess(cmd=['python3', os.path.join(SCRIPTS, 'bag_decompress.py')],
                                 name='bag_decompress', output='screen', condition=replay)
 
+    use_sip = IfCondition(PythonExpression(["'", arg('matcher'), "' == 'stereo_image_proc'"]))
+    use_depth = UnlessCondition(PythonExpression(["'", arg('matcher'), "' == 'stereo_image_proc'"]))
+
+    depth = ExecuteProcess(
+        cmd=['python3', os.path.join(SCRIPTS, 'stereo_depth.py'), '--ros-args', '--params-file', arg('depth_params')],
+        name='stereo_depth', output='screen', condition=use_depth)
+
     stereo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
             get_package_share_directory('stereo_image_proc'), 'launch', 'stereo_image_proc.launch.py')),
         launch_arguments={'left_namespace': '/stereo_sync/left', 'right_namespace': '/stereo_sync/right',
-                          'approximate_sync': 'True'}.items())
+                          'approximate_sync': 'True'}.items(), condition=use_sip)
 
     # The disparity node only exists once stereo_image_proc has started, so retry
     # loading the tuned settings for up to 30 s.
-    load_params = TimerAction(period=3.0, actions=[ExecuteProcess(
+    load_params = TimerAction(period=3.0, condition=use_sip, actions=[ExecuteProcess(
         cmd=['bash', '-c',
              'for i in $(seq 30); do ros2 param load /disparity_node "$0" >/dev/null 2>&1 '
              '&& echo "[stereo.launch] loaded disparity settings from $0" && exit 0; sleep 1; done; '
@@ -91,7 +104,7 @@ def generate_launch_description():
     remote = ExecuteProcess(cmd=['python3', os.path.join(SCRIPTS, 'remote_view.py')],
                             name='remote_view', output='screen', condition=IfCondition(arg('remote_view')))
 
-    actions = args + [capture, decompress, stereo, load_params, tf_mount, tf_optical, remote]
+    actions = args + [capture, decompress, depth, stereo, load_params, tf_mount, tf_optical, remote]
     try:
         get_package_share_directory('foxglove_bridge')
         actions.append(Node(package='foxglove_bridge', executable='foxglove_bridge', name='foxglove_bridge',
