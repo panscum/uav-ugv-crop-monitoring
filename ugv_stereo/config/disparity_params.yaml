@@ -13,4 +13,4 @@
     speckle_size: 50
     speckle_range: 4
     disp12_max_diff: 2
-    full_dp: true
+    full_dp: false                 # true: full 8-direction SGBM, ~25% slower, no coverage gain here
