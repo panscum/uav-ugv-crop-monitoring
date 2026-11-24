@@ -28,8 +28,9 @@ uav-ugv-crop-monitoring/
 │   └── docs/              ← workflow PDF, calibration checkerboard
 ├── ugv_stereo/            ← part 2: UGV stereo vision (ROS 2)
 │   ├── README.md          ← setup, running, calibration, lessons learned
-│   ├── scripts/           ← capture, camera settings, calibration tools
-│   ├── config/            ← tuned stereo matcher settings
+│   ├── launch/            ← one-command start (live, outdoor or replay)
+│   ├── scripts/           ← capture, camera settings, calibration, remote view, recording
+│   ├── config/            ← matcher settings, indoor/outdoor camera settings
 │   ├── udev/              ← stable /dev/cam_left and /dev/cam_right
 │   └── tests/             ← synthetic calibration test
 └── ugv_corridor_following/ ← part 3: centring between walls from stereo depth (ROS 2)

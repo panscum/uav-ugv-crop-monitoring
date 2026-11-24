@@ -14,6 +14,7 @@ ahead, for following furrows between raised crop rows.
 - [Setup](#setup)
 - [Calibration](#calibration)
 - [Running stereo vision](#running-stereo-vision)
+- [Running outdoors](#running-outdoors)
 - [Parameters](#parameters)
 - [Tools and tests](#tools-and-tests)
 - [Troubleshooting](#troubleshooting)
@@ -42,7 +43,8 @@ All commands in this README are run from this folder (`uav-ugv-crop-monitoring/u
 ```bash
 sudo apt update
 sudo apt install ros-humble-image-pipeline ros-humble-image-view ros-humble-cv-bridge \
-                 ros-humble-rqt-image-view ros-humble-rqt-reconfigure v4l-utils
+                 ros-humble-rqt-image-view ros-humble-rqt-reconfigure v4l-utils tmux
+sudo apt install ros-humble-foxglove-bridge      # for viewing from a laptop (optional)
 
 # stable device names: /dev/cam_left and /dev/cam_right
 sudo cp udev/99-stereo.rules /etc/udev/rules.d/
@@ -159,7 +161,40 @@ session where depth matters. It also works on saved pairs:
 
 ## Running stereo vision
 
-Run each step in its own terminal, in this order:
+### One command
+
+```bash
+ros2 launch launch/stereo.launch.py                  # indoors
+ros2 launch launch/stereo.launch.py outdoor:=true    # outdoors: automatic exposure
+```
+
+This starts the capture, the stereo processing with your tuned matcher settings
+(`config/disparity_params.yaml`), the camera's position on the robot (for RViz and
+Foxglove), small topics for remote viewing, and the Foxglove bridge. Look for
+`loaded disparity settings` in the output. Launch options:
+
+| Option | Default | Description |
+|---|---|---|
+| `outdoor` | `false` | `true` uses `config/capture_outdoor.yaml` (automatic exposure) instead of `config/capture_indoor.yaml` |
+| `camera_x` / `camera_y` / `camera_z` | `0.20` / `0.05` / `0.30` | m: left lens ahead of the robot centre, to the left of the centre line, above the ground |
+| `camera_pitch_deg` | `0.0` | degrees the cameras tilt down |
+| `disparity_params` | `config/disparity_params.yaml` | matcher settings to load |
+| `remote_view` | `true` | publish the small `/remote/...` topics |
+| `foxglove` | `true` | start the Foxglove bridge on port 8765 (if installed) |
+| `replay` | `false` | process a recording instead of the live cameras (see [Replaying a recording](#4-replaying-a-recording-at-your-desk)) |
+
+In RViz or Foxglove, set the fixed/display frame to `base_link`: the cloud is then
+upright, with the floor flat and the robot looking along x.
+
+Once it's running, check the calibration still fits the cameras (expect PASS):
+
+```bash
+python3 scripts/rect_check.py
+```
+
+### Step by step
+
+The same pipeline, one terminal per step, is useful when debugging a single part:
 
 ```bash
 # 1. synchronized capture; applies the camera settings itself
@@ -197,7 +232,8 @@ so `stereo_capture.py` handles the settings itself:
    anything, logging `... changed exposure_auto; re-applying`.
 3. **Gain matching** (`match_gain`, on by default) adjusts the right camera's gain once a
    second so its brightness matches the left camera's. The left camera stays on fixed
-   settings. This keeps the pair matched as lighting changes, indoors or out.
+   settings, unless automatic exposure is on (see [Running outdoors](#running-outdoors)).
+   This keeps the pair matched as lighting changes, indoors or out.
 
 Exposure and gain can be changed while it runs:
 
@@ -264,16 +300,118 @@ Keep it on if grey gaps fill in without new speckles. The matcher settings in
 `config/disparity_params.yaml` were tuned without normalization, so small adjustments
 may help once it's on.
 
-### Remote viewing (Foxglove)
+---
 
-```bash
-sudo apt install ros-humble-foxglove-bridge
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml port:=8765
+## Running outdoors
+
+Outdoors there's no monitor and RViz over remote desktop is too slow. Instead the Pi runs
+everything **headless**, records the camera images, and sends small views to your laptop:
+
+```
+Orange Pi (on the robot)                               Laptop (same Wi-Fi)
+  stereo.launch.py outdoor:=true                         VS Code Remote-SSH ── terminals
+    ├─ /remote/disparity/compressed  (~7 kB/frame) ──┐
+    ├─ /remote/left/compressed       (~7 kB/frame) ──┼──▶ Foxglove ── live view
+    ├─ /remote/points (thinned cloud, ~0.5 MB, 2 Hz)─┘
+  record.sh ── ~/bags/stereo_<date>/ ───────────── copy back ──▶ replay at your desk
 ```
 
-Connect the Foxglove app to `ws://<pi-ip>:8765`. Start step 1 with `-p preview:=true`
-to get the side-by-side view on `/stereo_sync/preview`. Raw images and full point
-clouds are heavy over Wi-Fi; prefer the preview and the disparity image.
+### 1. Network
+
+The laptop and the Pi must be on the same network. In a field with no Wi-Fi, either use a
+phone hotspot for both, or make the Pi a hotspot (before going out, with a monitor or SSH):
+
+```bash
+sudo nmcli device wifi hotspot ifname wlan0 ssid ugv-pi password <at-least-8-characters>
+```
+
+The laptop then joins `ugv-pi`, and the Pi is at `10.42.0.1`. A phone hotspot or a small
+travel router usually gives better range than the Pi's built-in Wi-Fi, and 5 GHz helps.
+
+### 2. Connect from the laptop
+
+Use **VS Code → Remote-SSH → Connect to Host → `orangepi@<pi-ip>`**. Open terminals there
+(Terminal → New Terminal). Start long-running programs inside **tmux**, so they keep running
+if the Wi-Fi drops:
+
+```bash
+tmux new -s stereo           # start a session; tmux attach -t stereo to get back to it
+```
+
+In tmux, `Ctrl+B` then `"` splits the window, `Ctrl+B` then an arrow key moves between
+panes, and `Ctrl+B` then `D` detaches (the programs keep running).
+
+### 3. Start, view and record
+
+```bash
+cd ~/uav-ugv-crop-monitoring/ugv_stereo
+ros2 launch launch/stereo.launch.py outdoor:=true camera_z:=0.30 camera_pitch_deg:=0
+```
+
+Set `camera_z` and `camera_pitch_deg` to match your mount.
+
+**Before driving, check the calibration still fits**, with the cameras looking at
+textured ground. Carrying the robot to the field is exactly the kind of handling that
+shifts the cameras:
+
+```bash
+python3 scripts/rect_check.py
+```
+
+Only continue on PASS. On WARN or FAIL, depth will be degraded or wrong: recalibrate
+before relying on it. `calib_capture.py` opens a window, so calibrate with a monitor
+attached to the Pi (for example before leaving), not over SSH.
+
+In **Foxglove** on the laptop, open a connection to `ws://<pi-ip>:8765` and add:
+
+| Panel | Topic | Shows |
+|---|---|---|
+| Image | `/remote/disparity/compressed` | coloured depth, with a distance scale and the % of pixels matched |
+| Image | `/remote/left/compressed` | what the left camera sees |
+| 3D | `/remote/points`, display frame `base_link` | thinned point cloud, upright |
+| Raw Messages / Plot | `/corridor/state` | if the corridor follower is running |
+
+Avoid the full-size topics (`/stereo_sync/.../image_raw`, `/points2`, `/disparity`) over
+Wi-Fi; they're what makes remote viewing stutter. Save the layout in Foxglove (Layout →
+Save) so it's ready next time.
+
+To record a run, in a second tmux pane:
+
+```bash
+./scripts/record.sh
+```
+
+It records the JPEG camera images, camera info, TF and the IMU if present, into
+`~/bags/stereo_<date>/`, at roughly 150 MB a minute; it prints the free disk space when
+it starts. Stop with `Ctrl+C`. Add topics as arguments, e.g.
+`./scripts/record.sh /corridor/state /corridor/debug_image`.
+
+Outdoors, automatic exposure keeps both cameras matched as the light changes; the output
+shows `auto exposure: exposure ..., left gain ...` when it adjusts. Exposure is limited
+to 7.8 ms (`max_auto_exposure: 78`) so the images stay sharp while driving.
+
+### 4. Replaying a recording at your desk
+
+Copy the recording off the Pi (from the laptop):
+
+```bash
+scp -r orangepi@<pi-ip>:~/bags/stereo_20261124_141500 .
+```
+
+**Quick look, no ROS needed:** open the `.db3` file inside the recording folder in the
+Foxglove app (File → Open local file) to watch the camera images.
+
+**Full processing**, on the Pi back at your desk or any computer with ROS 2 Humble and
+this repo:
+
+```bash
+ros2 launch launch/stereo.launch.py replay:=true         # terminal 1
+ros2 bag play ~/bags/stereo_20261124_141500 --loop        # terminal 2
+```
+
+The recorded images go through the same rectification, matcher and remote-view steps as
+live, so you can tune `config/disparity_params.yaml` (or the corridor follower) on a field
+recording, repeatedly, without going back outside.
 
 ---
 
@@ -281,8 +419,10 @@ clouds are heavy over Wi-Fi; prefer the preview and the disparity image.
 
 ### `stereo_capture.py`
 
-Set at startup with `--ros-args -p name:=value`. Those marked *live* can also be changed
-while running with `ros2 param set /stereo_capture name value`.
+Set at startup with `--ros-args -p name:=value` or a settings file
+(`--params-file config/capture_indoor.yaml` / `capture_outdoor.yaml`, which the launch file
+uses). Those marked *live* can also be changed while running with
+`ros2 param set /stereo_capture name value`.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -300,6 +440,11 @@ while running with `ros2 param set /stereo_capture name value`.
 | `brightness` | `128` | camera brightness control, both cameras (*live*) |
 | `power_line_frequency` | `1` | flicker filter: 1 = 50 Hz mains, 2 = 60 Hz (*live*) |
 | `settings_check_sec` | `2.0` | how often to check the settings; 0 disables checking |
+| `auto_exposure` | `false` | adjust both cameras' exposure (in shared steps) and the left gain from the left camera's brightness (*live*) |
+| `target_brightness` | `110.0` | average brightness (0–255) automatic exposure aims for (*live*) |
+| `max_auto_exposure` | `312` | longest exposure automatic exposure may use; lower it to reduce motion blur (*live*) |
+| `max_auto_gain` | `192` | highest left gain automatic exposure may use (*live*) |
+| `jpeg_quality` | `90` | quality of the `.../image_raw/compressed` topics used for recording (*live*) |
 | `normalize` | `false` | histogram matching (+ CLAHE if enabled) before publishing (*live*) |
 | `hist_match` | `true` | histogram-match right to left when normalizing (*live*) |
 | `max_stretch` | `2.0` | most contrast stretch histogram matching may apply (*live*) |
@@ -311,7 +456,8 @@ while running with `ros2 param set /stereo_capture name value`.
 | `preview_scale` | `0.5` | preview size relative to the full pair |
 
 Published topics: `/stereo_sync/{left,right}/image_raw`, `/stereo_sync/{left,right}/camera_info`,
-and `/stereo_sync/preview` when enabled.
+`/stereo_sync/{left,right}/image_raw/compressed` (JPEG, only encoded while something such as a
+recording subscribes), and `/stereo_sync/preview` when enabled.
 
 Notes on exposure and gain:
 - Exposure sets motion blur and frame rate, so pick it for the conditions: shorter
@@ -320,6 +466,19 @@ Notes on exposure and gain:
 - The newer C920 (right) only accepts certain exposure values (…, 78, 156, 312, 625)
   and rounds others down. The log tells you when that happens
   (`exposure_absolute: requested 300, camera uses 156`).
+
+### `remote_view.py`
+
+Small, rate-limited topics for viewing over Wi-Fi; each is only produced while something
+subscribes. Set with `--ros-args -p name:=value`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `rate` | `5.0` | Hz for `/remote/left/compressed` and `/remote/disparity/compressed` |
+| `cloud_rate` | `2.0` | Hz for `/remote/points` |
+| `max_points` | `15000` | points kept in `/remote/points` (about 0.5 MB each); lower it on weak Wi-Fi |
+| `jpeg_quality` | `70` | JPEG quality of the image topics |
+| `image_scale` | `0.5` | image size relative to full resolution |
 
 ### Matcher (`config/disparity_params.yaml`)
 
@@ -362,21 +521,27 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 
 | File | Purpose |
 |---|---|
-| `scripts/stereo_capture.py` | synchronized capture, camera settings, gain matching, normalization, preview |
-| `scripts/camera_controls.py` | camera settings and gain matching through `v4l2-ctl`; must sit next to `stereo_capture.py` |
+| `launch/stereo.launch.py` | starts the whole pipeline (live or replay) |
+| `scripts/stereo_capture.py` | synchronized capture, camera settings, gain matching, automatic exposure, normalization, preview |
+| `scripts/camera_controls.py` | camera settings, gain matching and automatic exposure through `v4l2-ctl`; must sit next to `stereo_capture.py` |
 | `scripts/stereo_image_ops.py` | normalization and preview functions; must sit next to `stereo_capture.py` |
 | `scripts/cam_setup.sh` | sets the cameras by hand, when `stereo_capture.py` isn't running |
 | `scripts/calib_capture.py`, `scripts/calib_compute.py` | two-stage calibration |
+| `scripts/remote_view.py`, `scripts/remote_view_ops.py` | small topics for viewing over Wi-Fi |
+| `scripts/record.sh` | records a session for replaying later |
+| `scripts/bag_decompress.py` | turns recorded JPEG images back into raw images for replay |
 | `scripts/sync_check.py` | prints the timestamp difference between left and right frames |
 | `scripts/rect_check.py` | checks the installed calibration still fits the cameras (rectified row offset) |
 | `config/disparity_params.yaml` | tuned matcher settings |
+| `config/capture_indoor.yaml`, `config/capture_outdoor.yaml` | camera settings for indoors (fixed exposure) and outdoors (automatic exposure) |
 | `udev/99-stereo.rules` | `/dev/cam_left` and `/dev/cam_right` |
 
 ```bash
 python3 tests/test_calibration_synthetic.py   # calibration recovers a known 104 mm, 1.31° geometry
 python3 tests/test_normalize.py               # normalization corrects a darker right camera; stretch is limited
-python3 tests/test_camera_controls.py         # settings, reset detection and gain matching on simulated C920s
+python3 tests/test_camera_controls.py         # settings, resets, gain matching and auto exposure on simulated C920s
 python3 tests/test_rect_check.py              # rect_check passes a calibrated pair and fails a camera tilted 2°
+python3 tests/test_remote_view.py             # remote-view images and cloud thinning
 ```
 
 None of the tests need ROS or the cameras.
@@ -403,6 +568,10 @@ None of the tests need ROS or the cameras.
 | Large grey areas | plain or dark surfaces, glare: add light, try `normalize`, lower `uniqueness_ratio`, raise `correlation_window_size` |
 | Points below the floor | reflections on shiny floors; filter points below the ground plane |
 | `ros2 param set` type error | give decimal parameters as decimals (`5.0`) |
+| Outdoors the image is white or the log says auto exposure is at its limits | check `outdoor:=true` was given; in very bright sun lower `target_brightness` |
+| Remote view stutters | close panels showing full-size topics; lower `max_points` or `rate` in `remote_view.py`; use 5 GHz Wi-Fi |
+| `could not load disparity settings` at launch | `stereo_image_proc` didn't start; check its output for errors |
+| `stereo_left_optical` appears twice / TF errors | another `static_transform_publisher` started by hand is still running: stop it, the launch file publishes the camera position |
 
 ---
 

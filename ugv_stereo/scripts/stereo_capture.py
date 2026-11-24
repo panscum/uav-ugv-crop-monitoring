@@ -12,16 +12,24 @@ cameras reset them when they are opened. They are re-checked every few seconds
 and re-applied if the camera changes them. Optionally the right camera's gain
 is adjusted continuously so its brightness matches the left camera's.
 
+Automatic exposure (auto_exposure:=true) adjusts both cameras together from the
+left camera's brightness, for outdoor use where the light changes; the right
+camera's gain is then matched as usual.
+
 Publishes:
-  /stereo_sync/{left,right}/image_raw    (sensor_msgs/Image, bgr8)
-  /stereo_sync/{left,right}/camera_info  (from ~/.ros/camera_info/{left,right}.yaml)
-  /stereo_sync/preview                   (side-by-side view, only when preview:=true)
+  /stereo_sync/{left,right}/image_raw             (sensor_msgs/Image, bgr8)
+  /stereo_sync/{left,right}/image_raw/compressed  (sensor_msgs/CompressedImage, JPEG;
+                                                   only encoded while something subscribes,
+                                                   e.g. a bag recording)
+  /stereo_sync/{left,right}/camera_info           (from ~/.ros/camera_info/{left,right}.yaml)
+  /stereo_sync/preview                            (side-by-side view, only when preview:=true)
 
 See the README for all parameters. Examples:
   python3 stereo_capture.py
   python3 stereo_capture.py --ros-args -p normalize:=true -p preview_window:=true
   ros2 param set /stereo_capture right_gain 160        # change live
 """
+import array
 import os
 import threading
 import time
@@ -33,9 +41,9 @@ from cv_bridge import CvBridge
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from camera_controls import CameraSettings, V4L2Camera, desired_settings, next_gain
+from camera_controls import CameraSettings, V4L2Camera, desired_settings, next_exposure_gain, next_gain
 from stereo_image_ops import Normalizer, make_preview
 
 # parameters that change a camera setting: name -> (side, control)
@@ -84,6 +92,11 @@ class StereoCapture(Node):
                       power_line_frequency=g('power_line_frequency', 1))
         self.check_every = g('settings_check_sec', 2.0)
         self.match_gain = g('match_gain', True)
+        self.auto_exposure = g('auto_exposure', False)
+        self.target_brightness = g('target_brightness', 110.0)
+        self.max_auto_exposure = g('max_auto_exposure', 312)
+        self.max_auto_gain = g('max_auto_gain', 192)
+        self.jpeg_quality = g('jpeg_quality', 90)
 
         # normalization and preview
         self.normalize = g('normalize', False)
@@ -110,6 +123,7 @@ class StereoCapture(Node):
                 settings=CameraSettings(V4L2Camera(dev), desired_settings(exposure[side], gain[side], **shared)),
                 info=load_info(os.path.join(info_dir, side + '.yaml'), f'stereo_{side}_optical'),
                 img_pub=self.create_publisher(Image, f'/stereo_sync/{side}/image_raw', 5),
+                jpg_pub=self.create_publisher(CompressedImage, f'/stereo_sync/{side}/image_raw/compressed', 5),
                 info_pub=self.create_publisher(CameraInfo, f'/stereo_sync/{side}/camera_info', 5)))
         self.cams = {s['name']: s['settings'] for s in self.sides}
         self.preview_pub = self.create_publisher(Image, '/stereo_sync/preview', 2)
@@ -132,7 +146,8 @@ class StereoCapture(Node):
             threading.Thread(target=self.settings_loop, daemon=True).start()
         self.get_logger().info(
             f'stereo capture running (camera settings={"on" if self.apply_settings else "off"}, '
-            f'match_gain={self.match_gain}, normalize={self.normalize})')
+            f'match_gain={self.match_gain}, auto_exposure={self.auto_exposure}, '
+            f'normalize={self.normalize})')
 
     def check_calibration(self, info_dir):
         """Warn loudly when the calibration is missing or doesn't match the cameras.
@@ -175,6 +190,16 @@ class StereoCapture(Node):
                 self.every = max(1, int(p.value))
             elif p.name == 'match_gain':
                 self.match_gain = bool(p.value)
+            elif p.name == 'auto_exposure':
+                self.auto_exposure = bool(p.value)
+            elif p.name == 'target_brightness':
+                self.target_brightness = float(p.value)
+            elif p.name == 'max_auto_exposure':
+                self.max_auto_exposure = int(p.value)
+            elif p.name == 'max_auto_gain':
+                self.max_auto_gain = int(p.value)
+            elif p.name == 'jpeg_quality':
+                self.jpeg_quality = int(p.value)
             elif p.name in CAMERA_PARAMS:
                 with self.lock:
                     self.pending.append(CAMERA_PARAMS[p.name] + (int(p.value),))
@@ -221,9 +246,12 @@ class StereoCapture(Node):
                         self.get_logger().warn(f'{side} camera changed {", ".join(drifted)}; re-applying')
                         for note in cam.apply():
                             self.get_logger().warn(f'{side} camera: {note}')
-            if self.match_gain and now - last_match >= 1.0:
+            if now - last_match >= 1.0:
                 last_match = now
-                self.step_gain_match()
+                if self.auto_exposure:
+                    self.step_auto_exposure()
+                if self.match_gain:
+                    self.step_gain_match()
 
     def step_gain_match(self):
         left, right = self.mean['left'], self.mean['right']
@@ -236,8 +264,31 @@ class StereoCapture(Node):
             cam.set_value('gain', new)
             self.get_logger().debug(f'right gain {gain} -> {new} (brightness L {left:.0f}, R {right:.0f})')
         elif gain >= 255 and left / max(right, 1) > 1.15:
-            self.get_logger().warn('right camera is at maximum gain and still darker than the left: '
-                                   'raise right_exposure', throttle_duration_sec=30.0)
+            fix = ('raise max_auto_exposure or add light' if self.auto_exposure else 'raise right_exposure')
+            self.get_logger().warn(f'right camera is at maximum gain and still darker than the left: {fix}',
+                                   throttle_duration_sec=30.0)
+
+    def step_auto_exposure(self):
+        left, right = self.cams['left'], self.cams['right']
+        exposure = left.value('exposure_absolute')
+        gain = left.expected.get('gain', left.value('gain'))
+        new = next_exposure_gain(exposure, gain, self.mean['left'], self.target_brightness,
+                                 max_exposure=self.max_auto_exposure, max_gain=self.max_auto_gain)
+        if new is None:
+            m = self.mean['left']
+            if m is not None and m < self.target_brightness * 0.7:
+                self.get_logger().warn('auto exposure at its limits and still dark: raise max_auto_exposure '
+                                       'or max_auto_gain, or add light', throttle_duration_sec=30.0)
+            return
+        new_exposure, new_gain = new
+        if new_exposure != exposure:
+            for cam in (left, right):                        # both cameras share the exposure step
+                cam.set_value('exposure_absolute', new_exposure)
+        if new_gain != gain:
+            left.set_value('gain', new_gain)
+        self.get_logger().info(f'auto exposure: exposure {new_exposure}, left gain {new_gain} '
+                               f'(brightness {self.mean["left"]:.0f}, target {self.target_brightness:.0f})',
+                               throttle_duration_sec=5.0)
 
     # ------------------------------------------------------------------ capture
     def loop(self):
@@ -281,6 +332,14 @@ class StereoCapture(Node):
                 s['info'].header.stamp = stamp
                 s['img_pub'].publish(msg)
                 s['info_pub'].publish(s['info'])
+                if s['jpg_pub'].get_subscription_count() > 0:      # e.g. a bag recording
+                    ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, int(self.jpeg_quality)])
+                    if ok:
+                        jpg = CompressedImage()
+                        jpg.header = msg.header
+                        jpg.format = 'jpeg'
+                        jpg.data = array.array('B', buf.tobytes())
+                        s['jpg_pub'].publish(jpg)
 
             want_topic = self.preview and self.preview_pub.get_subscription_count() > 0
             if want_topic or self.preview_window:
