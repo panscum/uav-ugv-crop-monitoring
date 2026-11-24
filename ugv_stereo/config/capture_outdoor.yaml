@@ -1,0 +1,16 @@
+# stereo_capture.py settings for outdoors: automatic exposure for changing daylight.
+#   python3 scripts/stereo_capture.py --ros-args --params-file config/capture_outdoor.yaml
+/stereo_capture:
+  ros__parameters:
+    auto_exposure: true          # both cameras adjust together from the left camera's brightness
+    target_brightness: 110.0     # average brightness to aim for (0-255)
+    max_auto_exposure: 78        # 7.8 ms limit: short exposures keep motion sharp while driving
+    max_auto_gain: 192
+    left_exposure: 39            # starting point; auto exposure takes over within seconds
+    right_exposure: 39
+    left_gain: 32
+    right_gain: 32
+    match_gain: true             # right camera's gain follows the left's brightness
+    power_line_frequency: 0      # no mains flicker outdoors (0 = filter off)
+    white_balance: 5500          # daylight
+    normalize: false
