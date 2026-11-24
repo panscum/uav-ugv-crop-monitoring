@@ -15,6 +15,7 @@ ahead, for following furrows between raised crop rows.
 - [Calibration](#calibration)
 - [Running stereo vision](#running-stereo-vision)
 - [Running outdoors](#running-outdoors)
+- [Power](#power)
 - [Parameters](#parameters)
 - [Tools and tests](#tools-and-tests)
 - [Troubleshooting](#troubleshooting)
@@ -184,6 +185,7 @@ Foxglove), small topics for remote viewing, and the Foxglove bridge. Look for
 | `remote_view` | `true` | publish the small `/remote/...` topics |
 | `foxglove` | `true` | start the Foxglove bridge on port 8765 (if installed) |
 | `replay` | `false` | process a recording instead of the live cameras (see [Replaying a recording](#4-replaying-a-recording-at-your-desk)) |
+| `low_power` | `false` | `true` cuts current draw for battery power: depth at ~4–5 Hz on the low-power cores only (see [Power](#power)) |
 
 In RViz or Foxglove, set the fixed/display frame to `base_link`: the cloud is then
 upright, with the floor flat and the robot looking along x.
@@ -444,6 +446,69 @@ recording, repeatedly, without going back outside.
 
 ---
 
+## Power
+
+The whole pipeline drew about **3.1 A at 5 V**, measured at the input: 1.0 A idle, 1.6 A
+with only `stereo_capture.py`, 3.1 A with the full launch file. That's more than the Xiaomi
+power bank could supply, and the Pi crashed. The board itself is rated for 5 V 4 A.
+`outdoor:=true` is not the cause, since it only changes the camera exposure; the extra current is the
+compute of `stereo_depth.py` (plus remote view and Wi-Fi streaming), mostly on the
+power-hungry big cores.
+
+### Low-power mode
+
+```bash
+ros2 launch launch/stereo.launch.py outdoor:=true low_power:=true
+```
+
+It publishes every third camera pair (about 5 Hz instead of 15 Hz), and runs the matcher on
+the four A55 cores (cpu0–3) only, so the four A76 cores (cpu4–7) can stay idle. Everything
+downstream (remote view, point cloud, corridor follower) then also does a third of the work.
+Measured with the full launch file (remote view on, Foxglove off):
+
+| | Depth rate | Little cores busy | Big cores busy | `remote_view.py` CPU |
+|---|---|---|---|---|
+| normal | 13.6 Hz | 38% | 64% | 46% |
+| `low_power:=true` | 4.1 Hz | 76% | 8% | 12% |
+
+About 4 Hz is enough to steer at walking pace (about 30 cm of travel per depth frame).
+Measure the current with a USB meter to confirm it on your power bank.
+
+### CPU governor
+
+The Ubuntu image for this board sets every core to the `performance` governor at boot
+(`cpu-governor.service`), which keeps all eight cores at full clock even when idle. The
+`schedutil` governor lowers idle cores to 408 MHz and raises them only under load, which
+saves power all the time without slowing the pipeline down. To switch now (until reboot):
+
+```bash
+echo schedutil | sudo tee /sys/devices/system/cpu/cpufreq/policy*/scaling_governor
+```
+
+To make it permanent, override the service (the override survives package updates):
+
+```bash
+sudo mkdir -p /etc/systemd/system/cpu-governor.service.d
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/bash -c "echo schedutil | tee /sys/bus/cpu/devices/cpu*/cpufreq/scaling_governor > /dev/null || true"\n' | sudo tee /etc/systemd/system/cpu-governor.service.d/schedutil.conf
+sudo systemctl daemon-reload && sudo systemctl restart cpu-governor.service
+cat /sys/devices/system/cpu/cpufreq/policy*/scaling_governor     # schedutil, three times
+```
+
+To undo it: `sudo rm -r /etc/systemd/system/cpu-governor.service.d`, then the
+`daemon-reload` and `restart` line again.
+
+### More savings
+
+- `remote_view:=false foxglove:=false` when nobody is watching: no Wi-Fi streaming.
+- A short, thick USB-C power cable: at ~3 A a thin cable drops enough voltage to crash the
+  board even within the power bank's limit.
+- The two C920s draw up to ~0.5 A each through the Pi. A powered USB hub fed from a second
+  power-bank port takes that load off the Pi's input.
+- If the power bank offers USB-PD at 9 V or 12 V, check the Orange Pi 5 Plus manual for
+  whether its USB-C input accepts it; a higher voltage carries the same power with less current.
+
+---
+
 ## Parameters
 
 ### `stereo_capture.py`
@@ -611,6 +676,7 @@ None of the tests need ROS or the cameras.
 | `ros2 param set` type error | give decimal parameters as decimals (`5.0`) |
 | Outdoors the image is white or the log says auto exposure is at its limits | check `outdoor:=true` was given; in very bright sun lower `target_brightness` |
 | `/points2` works in Foxglove/RViz but a node subscribing to it gets nothing | the node asks for best-effort delivery, which silently drops multi-MB messages; subscribe with reliable delivery (as `remote_view.py` and the corridor follower do). Check with `ros2 topic echo /points2 --qos-reliability best_effort --field header.stamp` |
+| Pi crashes or reboots on a power bank | not enough current: run with `low_power:=true`, switch the governor to `schedutil` (see [Power](#power)) |
 | Remote view stutters | close panels showing full-size topics; lower `max_points` or `rate` in `remote_view.py`; use 5 GHz Wi-Fi |
 | `could not load disparity settings` at launch | only with `matcher:=stereo_image_proc`: it didn't start; check its output for errors |
 | `stereo_left_optical` appears twice / TF errors | another `static_transform_publisher` started by hand is still running: stop it, the launch file publishes the camera position |
