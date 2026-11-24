@@ -1,0 +1,12 @@
+# stereo_capture.py settings for indoors (fixed exposure, flicker filter on).
+#   python3 scripts/stereo_capture.py --ros-args --params-file config/capture_indoor.yaml
+/stereo_capture:
+  ros__parameters:
+    left_exposure: 300           # 30 ms; keep under ~330 for 30 fps
+    right_exposure: 312          # the right camera only accepts certain steps (156, 312, ...)
+    left_gain: 100
+    right_gain: 100              # adjusted automatically while match_gain is on
+    match_gain: true
+    auto_exposure: false
+    power_line_frequency: 1      # 50 Hz mains lighting
+    normalize: false

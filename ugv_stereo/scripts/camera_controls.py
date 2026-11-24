@@ -134,3 +134,36 @@ def next_gain(gain, left_mean, right_mean, deadband=0.06, max_step=16, low=0, hi
     step = step if abs(step) >= 1 else (1 if step > 0 else -1)
     new = int(round(max(low, min(high, gain + step))))
     return new if new != gain else None
+
+
+# Exposure values (units of 100 us) that both C920 revisions accept exactly;
+# the newer one rounds anything else down to one of these.
+EXPOSURE_STEPS = [3, 9, 19, 39, 78, 156, 312, 625]
+
+
+def next_exposure_gain(exposure, gain, mean, target=110.0, tolerance=0.15,
+                       max_exposure=312, max_gain=128, gain_step=16):
+    """One step of automatic exposure for the pair, driven by the left camera's
+    brightness (0-255). Exposure moves in whole steps (shared by both cameras);
+    gain fine-tunes in between. When the image is far off (or saturated) it
+    jumps a whole exposure step at once. When it's a little dark it raises gain
+    before lengthening exposure, to keep motion blur down.
+    Returns (exposure, gain), or None if no change is needed or possible."""
+    if mean is None:
+        return None
+    steps = [s for s in EXPOSURE_STEPS if s <= max_exposure] or EXPOSURE_STEPS[:1]
+    i = max(k for k, s in enumerate(steps) if s <= max(exposure, steps[0]))
+    ratio = mean / target
+    if ratio > 1 + tolerance:                       # too bright
+        if (ratio > 1.6 or gain == 0) and i > 0:
+            return steps[i - 1], gain
+        if gain > 0:
+            return steps[i], max(0, gain - gain_step)
+    elif ratio < 1 - tolerance:                     # too dark
+        if (ratio < 0.5 or gain >= max_gain) and i + 1 < len(steps):
+            return steps[i + 1], gain
+        if gain < max_gain:
+            return steps[i], min(max_gain, gain + gain_step)
+    if steps[i] != exposure:                        # snap an off-step exposure onto a step
+        return steps[i], gain
+    return None

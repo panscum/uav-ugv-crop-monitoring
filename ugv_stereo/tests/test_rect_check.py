@@ -21,7 +21,7 @@ KL = np.array([[620, 0, 320], [0, 620, 240], [0, 0, 1.]])
 KR = np.array([[630, 0, 315], [0, 630, 245], [0, 0, 1.]])
 D = np.zeros(5)
 R_LR = cv2.Rodrigues(np.array([0.01, -0.02, 0.005]))[0]
-T_LR = np.array([-0.10, 0.0, 0.0])
+T_LR = np.array([[-0.10], [0.0], [0.0]])   # column vector: OpenCV 5 rejects a flat (3,) array
 
 
 def calibration():

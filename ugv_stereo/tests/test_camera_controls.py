@@ -13,7 +13,8 @@ import sys
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
-from camera_controls import CameraSettings, V4L2Camera, desired_settings, next_gain  # noqa: E402
+from camera_controls import (CameraSettings, V4L2Camera, desired_settings, next_exposure_gain,  # noqa: E402
+                             next_gain)
 
 EXPOSURE_STEPS = [3, 9, 19, 39, 78, 156, 312, 625, 1250, 2047]
 
@@ -117,8 +118,39 @@ def test_gain_matching_converges():
           f'(right {final:.0f} vs left {left_mean:.0f})')
 
 
+def test_auto_exposure():
+    # brightness model: scene * exposure * (1 + gain / 64), saturating at 255
+    def run(scene, exposure, gain, max_exposure=312, seconds=40):
+        for t in range(seconds):
+            m = min(255.0, scene * exposure * (1 + gain / 64))
+            r = next_exposure_gain(exposure, gain, m, max_exposure=max_exposure, max_gain=192)
+            if r is None:
+                return exposure, gain, m, t
+            exposure, gain = r
+        raise AssertionError(f'did not settle (scene {scene})')
+    for scene, label in [(0.6, 'overcast'), (0.9, 'sunlight'), (3.0, 'harsh sun')]:
+        e, g, m, t = run(scene, 312, 100, max_exposure=78)
+        assert 93 < m < 127 and e <= 78, (label, e, g, m)
+        print(f'OK: auto exposure, {label:9s}: settles in {t:2d} s at exposure {e:2d}, gain {g:3d} (brightness {m:.0f})')
+    # too dark for the exposure cap: stops at its limits (the node then warns)
+    e, g, m, t = run(0.25, 39, 32, max_exposure=78)
+    assert (e, g) == (78, 192) and m < 93, (e, g, m)
+    print(f'OK: auto exposure, too dark : stops at its limits (exposure {e}, gain {g}, brightness {m:.0f})')
+    # a cloud passes: must re-settle, and never oscillate
+    e, g, seen = 39, 116, []
+    for scene in [0.9] * 10 + [0.6] * 20 + [0.9] * 20:
+        m = min(255.0, scene * e * (1 + g / 64))
+        seen.append(m)
+        r = next_exposure_gain(e, g, m, max_exposure=78, max_gain=192)
+        if r:
+            e, g = r
+    assert 93 < seen[29] < 127 and 93 < seen[-1] < 127, seen
+    print('OK: auto exposure re-settles when a cloud passes and when the sun returns')
+
+
 if __name__ == '__main__':
     test_apply_and_rounding()
     test_reset_detected_and_fixed()
     test_new_control_names()
     test_gain_matching_converges()
+    test_auto_exposure()
