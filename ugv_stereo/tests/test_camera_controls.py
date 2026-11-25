@@ -20,8 +20,12 @@ EXPOSURE_STEPS = [3, 9, 19, 39, 78, 156, 312, 625, 1250, 2047]
 
 
 class FakeC920:
-    def __init__(self, rounds_exposure=False):
+    def __init__(self, rounds_exposure=False, late_rounding=False):
         self.rounds = rounds_exposure
+        # Like the real C920s: a new gain or exposure reads back as requested at first,
+        # then the firmware rounds it down by one a moment later (see tick()).
+        self.late_rounding = late_rounding
+        self.pending = {}
         self.c = dict(brightness=50, gain=0, white_balance_temperature_auto=1,
                       white_balance_temperature=4000, exposure_auto=3, exposure_absolute=250,
                       exposure_auto_priority=1, focus_absolute=0, focus_auto=1,
@@ -52,16 +56,23 @@ class FakeC920:
                 if name == 'exposure_absolute' and self.rounds:
                     value = max(s for s in EXPOSURE_STEPS if s <= value)
                 self.c[name] = value
+                if self.late_rounding and name in ('gain', 'exposure_absolute') and value > 0:
+                    self.pending[name] = value - 1
         return types.SimpleNamespace(returncode=code, stdout=out, stderr='')
 
     def firmware_reset(self):
         self.c['exposure_auto'] = 3
 
+    def tick(self, seconds=None):
+        """Time passes: the firmware applies its rounding."""
+        self.c.update(self.pending)
+        self.pending = {}
+
 
 def test_apply_and_rounding():
     left, right = FakeC920(), FakeC920(rounds_exposure=True)
-    sl = CameraSettings(V4L2Camera('/dev/cam_left', left.run), desired_settings(300, 100))
-    sr = CameraSettings(V4L2Camera('/dev/cam_right', right.run), desired_settings(300, 100))
+    sl = CameraSettings(V4L2Camera('/dev/cam_left', left.run), desired_settings(300, 100), settle=0)
+    sr = CameraSettings(V4L2Camera('/dev/cam_right', right.run), desired_settings(300, 100), settle=0)
     assert sl.apply() == []
     assert left.c['exposure_auto'] == 1 and left.c['exposure_absolute'] == 300
     assert left.c['exposure_auto_priority'] == 0 and left.c['focus_auto'] == 0
@@ -74,7 +85,7 @@ def test_apply_and_rounding():
 
 def test_reset_detected_and_fixed():
     cam = FakeC920()
-    s = CameraSettings(V4L2Camera('/dev/cam_left', cam.run), desired_settings(300, 100))
+    s = CameraSettings(V4L2Camera('/dev/cam_left', cam.run), desired_settings(300, 100), settle=0)
     s.apply()
     cam.firmware_reset()
     assert s.drifted() == ['exposure_auto']
@@ -93,11 +104,30 @@ def test_new_control_names():
     cam.inactive = lambda n: (n == 'exposure_time_absolute' and cam.c['auto_exposure'] != 1) or \
         (n == 'white_balance_temperature' and cam.c['white_balance_automatic']) or \
         (n == 'focus_absolute' and cam.c['focus_automatic_continuous'])
-    s = CameraSettings(V4L2Camera('/dev/x', cam.run), desired_settings(300, 100))
+    s = CameraSettings(V4L2Camera('/dev/x', cam.run), desired_settings(300, 100), settle=0)
     assert s.apply() == []
     assert cam.c['auto_exposure'] == 1 and cam.c['exposure_time_absolute'] == 300
     cam.inactive = orig_inactive
     print('OK: newer kernel control names are handled')
+
+
+def test_late_rounding_is_not_drift():
+    # without waiting, the unrounded value is stored and the rounding looks like a reset
+    cam = FakeC920(late_rounding=True)
+    s = CameraSettings(V4L2Camera('/dev/cam_left', cam.run), desired_settings(300, 100), settle=0)
+    s.apply()
+    s.set_value('gain', 140)
+    cam.tick()
+    assert 'gain' in s.drifted(), s.drifted()
+    # waiting for the value to settle stores what the camera really uses
+    cam = FakeC920(late_rounding=True)
+    s = CameraSettings(V4L2Camera('/dev/cam_left', cam.run), desired_settings(300, 100), sleep=cam.tick)
+    s.apply()
+    assert s.drifted() == [], s.drifted()
+    assert s.set_value('gain', 140) == 139 and s.set_value('exposure_absolute', 78) == 77
+    cam.tick()
+    assert s.drifted() == [], s.drifted()
+    print('OK: the firmware rounding a value a moment later is not mistaken for a reset')
 
 
 def test_gain_matching_converges():
@@ -152,5 +182,6 @@ if __name__ == '__main__':
     test_apply_and_rounding()
     test_reset_detected_and_fixed()
     test_new_control_names()
+    test_late_rounding_is_not_drift()
     test_gain_matching_converges()
     test_auto_exposure()
