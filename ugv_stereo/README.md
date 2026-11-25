@@ -77,6 +77,32 @@ python3 scripts/stereo_capture.py
 
 Wait for `camera settings applied` in its output before capturing.
 
+**After mounting or adjusting the cameras, line them up first.** They should point
+**parallel**, not toed in towards a central point: at 0.5–3 m parallel cameras already
+overlap almost completely, and every degree they're turned relative to each other has to
+be undone by rectification, which crops the depth image (a larger rectified focal length
+and a larger minimum distance). In a second terminal:
+
+```bash
+python3 scripts/align_check.py --square 0.0211
+```
+
+It prints how far the **right** camera is turned relative to the left, and which way to
+adjust it, twice a second:
+
+```
+[board, 15 readings] pitch -4.27  yaw +2.17  roll -0.80 deg  (jitter 0.21)  baseline 101 mm, forward offset +2 mm
+         right camera: tilt it down 4.3 deg, turn it left 2.2 deg, roll it clockwise 0.8 deg
+```
+
+Hold the checkerboard 0.5–1.5 m in front, seen by both cameras, and move it to a few
+positions (one board position can read up to ~0.8° off; the median of several is within
+~0.3°). Without a board it matches features in the scene instead (`[scene]`), which needs
+a detailed, still view. Adjust the right camera, wait for the readings to refill (15), and
+repeat until it says `aligned` (all three within 0.3°); within ±0.5° is plenty. It uses
+only each lens's own values from the installed calibration, which don't change when a
+camera is turned, so it works even though the cameras have moved since calibrating.
+
 ### 2. Capture images
 
 New images are added to `~/stereo/calib_imgs/` next to any already there, and
@@ -634,6 +660,7 @@ and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
 | `scripts/bag_decompress.py` | turns recorded JPEG images back into raw images for replay |
 | `scripts/sync_check.py` | prints the timestamp difference between left and right frames |
 | `scripts/rect_check.py` | checks the installed calibration still fits the cameras (rectified row offset) |
+| `scripts/align_check.py` | live angle between the cameras, for lining them up parallel on the mount |
 | `scripts/stereo_depth.py` | rectification, disparity and point cloud (multithreaded SGBM); replaces `stereo_image_proc` |
 | `scripts/stereo_depth_ops.py` | rectification, matcher and point cloud functions; must sit next to `stereo_depth.py` |
 | `config/stereo_depth.yaml` | tuned matcher settings for `stereo_depth.py` |
@@ -646,6 +673,7 @@ python3 tests/test_calibration_synthetic.py   # calibration recovers a known 104
 python3 tests/test_normalize.py               # normalization corrects a darker right camera; stretch is limited
 python3 tests/test_camera_controls.py         # settings, resets, gain matching and auto exposure on simulated C920s
 python3 tests/test_rect_check.py              # rect_check passes a calibrated pair and fails a camera tilted 2°
+python3 tests/test_align_check.py             # align_check recovers a known pitch, yaw and roll, with the right signs
 python3 tests/test_stereo_depth.py            # depth of a rendered wall and box; 3-way agrees with slower SGBM modes
 python3 tests/test_remote_view.py             # remote-view images and cloud thinning
 ```
@@ -676,6 +704,7 @@ None of the tests need ROS or the cameras.
 | `ros2 param set` type error | give decimal parameters as decimals (`5.0`) |
 | Outdoors the image is white or the log says auto exposure is at its limits | check `outdoor:=true` was given; in very bright sun lower `target_brightness` |
 | `/points2` works in Foxglove/RViz but a node subscribing to it gets nothing | the node asks for best-effort delivery, which silently drops multi-MB messages; subscribe with reliable delivery (as `remote_view.py` and the corridor follower do). Check with `ros2 topic echo /points2 --qos-reliability best_effort --field header.stamp` |
+| A newly started node sees no topics from a running one (`ros2 topic hz` says not published) | the Wi-Fi network or IP address changed after the first one started: restart it |
 | Pi crashes or reboots on a power bank | not enough current: run with `low_power:=true`, switch the governor to `schedutil` (see [Power](#power)) |
 | Remote view stutters | close panels showing full-size topics; lower `max_points` or `rate` in `remote_view.py`; use 5 GHz Wi-Fi |
 | `could not load disparity settings` at launch | only with `matcher:=stereo_image_proc`: it didn't start; check its output for errors |
