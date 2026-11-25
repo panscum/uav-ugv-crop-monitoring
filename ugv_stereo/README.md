@@ -234,8 +234,9 @@ python3 scripts/stereo_capture.py
 python3 scripts/stereo_depth.py --ros-args --params-file config/stereo_depth.yaml
 ```
 
-`stereo_depth.py` logs its rate and coverage every 10 s; expect about 13–14 Hz and
-~80% of usable pixels with depth (`13.9 Hz, 65 ms per frame, 79% of usable pixels have depth`).
+`stereo_depth.py` logs its rate and coverage every 10 s; with `disparity_range` 128 that
+was about 13–14 Hz and ~80% of usable pixels with depth (`13.9 Hz, 65 ms per frame, 79% of
+usable pixels have depth`); 192 is somewhat slower (about 3.3 Hz in low-power mode instead of 4).
 Check that the cameras are running at about 15 Hz:
 
 ```bash
@@ -618,7 +619,7 @@ e.g. `ros2 param set /stereo_depth uniqueness_ratio 10.0`, or with
 | `stereo_algorithm` | `1` | 1 = SGBM (denser), 0 = block matching (faster) (`stereo_image_proc` only) |
 | `correlation_window_size` | `11` | matching patch size; larger fills plain areas but blurs edges |
 | `P1` / `P2` | `968.0` / `3872.0` | smoothness penalties; keep at 8·window² and 32·window² |
-| `disparity_range` | `128` | search range in pixels; sets the minimum distance and the width of the blind strip on the left |
+| `disparity_range` | `192` | search range in pixels; sets the minimum distance and the width of the blind strip on the left (see below) |
 | `min_disparity` | `0` | |
 | `uniqueness_ratio` | `5.0` | rejects ambiguous matches; lower fills more, higher is stricter |
 | `speckle_size` / `speckle_range` | `50` / `4` | removes small isolated blobs |
@@ -628,7 +629,16 @@ e.g. `ros2 param set /stereo_depth uniqueness_ratio 10.0`, or with
 Decimal parameters must be given as decimals (`5.0`, not `5`) when using `ros2 param set`.
 
 The minimum measurable distance is about f × B / `disparity_range`. With f ≈ 600–670 px
-and B ≈ 0.1 m: `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
+and B ≈ 0.1 m: `256` → ~0.25 m, `192` → ~0.33 m, `128` → ~0.5 m, `96` → ~0.65 m, `64` → ~1.0 m.
+
+Pick the range so it covers the **nearest floor the cameras can see**, at the bottom of the
+image. That depends on how high the cameras are and how far they tilt down: nearest floor
+≈ height / tan(tilt + 20°), the 20° being half the vertical field of view. Anything closer
+than the minimum distance can't be measured, and the matcher fills it with random wrong
+values. With the cameras 0.21 m up and tilted 12° down the nearest floor is ~0.34 m, so
+`128` measured only 3% of the floor correctly and `192` measured 71%. A larger range costs
+time (162 → 204 ms per frame on the little cores) and widens the blind strip on the left
+(128 → 192 px). Raising or levelling the cameras lets you go back to `128`.
 
 ### `calib_compute.py`
 
@@ -701,6 +711,8 @@ None of the tests need ROS or the cameras.
 | Distances consistently a few % off | wrong `--square`: measure the board and recompute |
 | Large grey areas | plain or dark surfaces, glare: add light, try `normalize`, lower `uniqueness_ratio`, raise `correlation_window_size` |
 | Points below the floor | reflections on shiny floors; filter points below the ground plane |
+| Floor at the bottom of the depth image is random confetti, with a solid "near" band above it | the floor there is closer than the minimum distance: raise `disparity_range`, or raise or level the cameras (see [Matcher](#matcher-configstereo_depthyaml)) |
+| Floor depth falls apart while driving but is fine standing still | the two webcams' frames are tens of ms apart; see Findings, "Moving breaks the floor" |
 | `ros2 param set` type error | give decimal parameters as decimals (`5.0`) |
 | Outdoors the image is white or the log says auto exposure is at its limits | check `outdoor:=true` was given; in very bright sun lower `target_brightness` |
 | `/points2` works in Foxglove/RViz but a node subscribing to it gets nothing | the node asks for best-effort delivery, which silently drops multi-MB messages; subscribe with reliable delivery (as `remote_view.py` and the corridor follower do). Check with `ros2 topic echo /points2 --qos-reliability best_effort --field header.stamp` |
@@ -720,9 +732,9 @@ Notes from getting this working, for anyone repeating it.
 stamped their frames up to ~300 ms apart, so the stereo nodes rarely paired frames and
 calibrations made from hand-held boards were corrupted. `stereo_capture.py` grabs both
 cameras back-to-back with a one-frame buffer and gives both frames the same timestamp.
-The actual exposures can still be up to ~33 ms apart, because webcams have no hardware
-sync. That's fine for slow driving, and the main reason to consider a synchronized
-stereo camera later.
+The actual frames are still apart in time, because webcams have no hardware sync:
+measured with the driver's frame timestamps, **22 ms median and up to ~94 ms**. That's
+fine standing still, and the main limit while moving (see below).
 
 **The ROS `cameracalibrator` didn't work with these cameras.** It only accepts poses
 seen by both cameras, which pushes the board into the area both share, so the edges of
@@ -769,6 +781,26 @@ that subscribed to it with best-effort delivery (the usual sensor-data setting) 
 nothing at all, while Foxglove and RViz, which subscribe reliably, showed it fine: with
 best effort, one lost network fragment discards the whole message. Subscribers to
 `/points2` and other large topics use reliable delivery, keeping only the newest message.
+
+**Moving breaks the floor, not the walls.** In a recording pushed along a corridor, the
+share of floor pixels that agreed with the floor plane fell from 53% standing still to 14%
+moving (1% on the bumpiest frames), while walls and objects stayed solid. Driving forward
+makes the floor stream down the image, fastest at the bottom, and with the two frames
+~22 ms (up to ~94 ms) apart the right camera sees it several pixels further on. That
+misalignment varies across the image, so filtering doesn't undo it. Tested on the same frames:
+
+| Change | Floor correct: still | moving | bumpiest |
+|---|---|---|---|
+| none (`disparity_range` 192, window 11) | 53% | 14% | 1% |
+| Gaussian blur σ = 1 on both images | 51% | 15% | 2% |
+| vertical-only blur σ = 1.5 | 37% | 12% | 1% |
+| window 15 | 38% | 12% | 2% |
+| shift the right image by the measured row offset | 54% | 16% | 5% |
+
+What would help is less time between the two frames: pairing frames by their driver
+timestamps (a few ms at best with free-running webcams), or a stereo camera with
+hardware-synchronized sensors. Until then, drive slowly and expect the floor to come and
+go in moving frames; a stiffer mount reduces the bumps.
 
 **Depth error grows with distance squared.** With this baseline, a 0.5 px matching error
 is about 1 cm at 1 m, 3 cm at 2 m and 7 cm at 3 m. The useful range is roughly

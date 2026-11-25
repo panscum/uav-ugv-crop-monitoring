@@ -10,6 +10,7 @@ what each camera actually accepted, and re-checked periodically.
 """
 import re
 import subprocess
+import time
 
 # Control names changed between kernel versions; try each spelling in turn.
 ALIASES = {
@@ -83,15 +84,22 @@ class V4L2Camera:
 class CameraSettings:
     """Applies a list of settings to one camera and watches for them changing."""
 
-    def __init__(self, camera, settings):
+    def __init__(self, camera, settings, settle=0.3, sleep=None):
         self.camera = camera
         self.settings = list(settings)
         self.expected = {}     # what the camera actually accepted
+        # The driver reports a new value straight away, but the C920 firmware rounds
+        # it (e.g. 140 -> 139, 78 -> 77) 50-200 ms later. Reading too soon stores the
+        # unrounded value, and the next check then mistakes the rounding for a reset.
+        self.settle = settle
+        self.sleep = sleep or time.sleep
 
     def apply(self):
         """Apply all settings in order. Returns a list of notes (rounded values,
         controls that could not be set)."""
         failed = [c for c, v in self.settings if not self.camera.set(c, v)]
+        if self.settle:
+            self.sleep(self.settle)
         actual = self.camera.get([c for c, _ in self.settings])
         self.expected = actual
         notes = [f'{c}: requested {v}, camera uses {actual[c]}'
@@ -114,6 +122,8 @@ class CameraSettings:
         """Change one setting now and remember it for future checks."""
         self.settings = [(c, value if c == control else v) for c, v in self.settings]
         self.camera.set(control, value)
+        if self.settle:
+            self.sleep(self.settle)
         actual = self.camera.get([control])
         if control in actual:
             self.expected[control] = actual[control]

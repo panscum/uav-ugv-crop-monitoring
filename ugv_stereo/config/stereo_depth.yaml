@@ -9,7 +9,7 @@
     P1: 968.0
     P2: 3872.0
     min_disparity: 0
-    disparity_range: 128           # min distance ~ f*B/range (~0.5 m); multiple of 16
+    disparity_range: 192           # min distance ~ f*B/range (~0.33 m; 128 -> ~0.5 m); multiple of 16
     uniqueness_ratio: 5.0
     speckle_size: 50
     speckle_range: 4
