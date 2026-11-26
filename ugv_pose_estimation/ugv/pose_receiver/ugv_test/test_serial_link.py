@@ -25,6 +25,17 @@ class SerialTests(unittest.TestCase):
     def test_status_must_match_usb_firmware(self):
         with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(firmware='UGV_STRAIGHT_V3'))
         SerialLink.validate_status(dict(firmware='UGV_SERIAL_V1',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1550,watchdog_ms=250,max_run_ms=10000))
+    def test_v5_limits(self):
+        v5=dict(firmware='UGV_SERIAL_V5',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1560,watchdog_ms=250,max_run_ms=300000)
+        self.assertEqual(SerialLink.validate_status(v5),(1560,300.0))
+        with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v5,forward_cap_us=1600))
+        with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v5,firmware='UGV_SERIAL_V4'))
+        l=link();l.session='a'*32;l.forward_cap_us=1560
+        l.send(1560,1700);l.send(1555,1700)
+        for t in (1561,1540,1600):
+            with self.assertRaises(ValueError):l.send(t,1700)
+        l=link();l.session='a'*32
+        with self.assertRaises(ValueError):l.send(1560,1700)    # V4 board: 1550 only
     def test_matching_response_id(self):
         l=link();l.port.stale=True;self.assertEqual(l.exchange('STOP')['id'],1)
     def test_command_requires_session_and_limits(self):
