@@ -3,6 +3,8 @@
 Everything needed to take the robot out and have it drive along a crop row by itself:
 what to switch on, which commands to run, how it controls the car, and how it stops.
 
+**Just the steps, with exactly what you should see at each one: [FIELD_CHECKLIST.md](FIELD_CHECKLIST.md).**
+
 - [What runs](#what-runs)
 - [How it controls the car](#how-it-controls-the-car)
 - [Failsafes: how it stops](#failsafes-how-it-stops)
