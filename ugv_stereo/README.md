@@ -1,17 +1,20 @@
 # UGV stereo vision
 
-Stereo depth for the UGV from two Logitech C920 webcams on an Orange Pi 5 Plus
-(ROS 2 Humble). It produces a disparity image and a 3D point cloud of the ground
-ahead, for following furrows between raised crop rows.
+Stereo depth for the UGV on an Orange Pi 5 Plus (ROS 2 Humble): a 3D point cloud of the
+ground ahead, for following furrows between raised crop rows. The camera is now an
+**Intel RealSense D435i**, which computes depth itself; the original pair of Logitech C920
+webcams, with synchronized capture, calibration and stereo matching on the Pi, is still
+supported (`camera:=webcams`) and documented below.
 
 ```
-2x C920 (USB) ─▶ stereo_capture.py ─▶ stereo_depth.py ─▶ /disparity, /points2
-                  (sync, normalize)    (rectify + SGBM,         │
-   (camera settings,                    multithreaded)          ▼
-    gain matching)                           RViz / Foxglove / furrow detector
+RealSense D435i (USB 3) ─▶ realsense2_camera ────────────────┐
+  (depth on the camera)      (config/realsense.yaml)         ├─▶ /points2 ─▶ RViz / Foxglove /
+2x C920 (USB) ─▶ stereo_capture.py ─▶ stereo_depth.py ───────┘              corridor follower
+                  (sync, normalize)    (rectify + SGBM)
 ```
 
-- [Setup](#setup)
+- [RealSense D435i](#realsense-d435i)
+- [Setup](#setup) (webcams, from here on unless noted)
 - [Calibration](#calibration)
 - [Running stereo vision](#running-stereo-vision)
 - [Running outdoors](#running-outdoors)
@@ -21,6 +24,74 @@ ahead, for following furrows between raised crop rows.
 - [Troubleshooting](#troubleshooting)
 - [Findings](#findings)
 - [Next steps](#next-steps)
+
+---
+
+## RealSense D435i
+
+The D435i has two hardware-synchronized infrared cameras and an infrared dot projector,
+and computes depth on the camera. Compared with the webcams, that means no timing gap
+between the two images (so the floor survives while driving), no stereo matching on the
+Pi, and no calibration: it's calibrated at the factory. It also has a built-in IMU.
+
+### Setup
+
+1. **Plug it into a USB 3 port** (blue), directly, with a USB 3 cable (the one supplied;
+   many USB-C phone cables are USB 2 only). Check:
+   ```bash
+   rs-enumerate-devices | grep "Usb Type"      # must say 3.2, not 2.1
+   ```
+   Over USB 2 it's limited to low resolutions and frame rates and drops streams.
+2. **The driver** (librealsense 2.55 in `/usr/local`, and `realsense-ros` built in
+   `~/realsense_ws`) must be sourced in every terminal; add it to `~/.bashrc` after the ROS line:
+   ```bash
+   source ~/realsense_ws/install/setup.bash
+   ```
+3. Optional: the camera has firmware 5.13.0.55; Intel recommends 5.16.0.1 for this
+   librealsense (`rs-fw-update`). It works as it is.
+
+### Running
+
+```bash
+ros2 launch launch/stereo.launch.py                       # depth 15 Hz, coloured cloud
+ros2 launch launch/stereo.launch.py low_power:=true       # depth 6 Hz, no colour (battery)
+ros2 launch launch/stereo.launch.py camera_z:=0.45 camera_pitch_deg:=20
+```
+
+The driver's point cloud is published as **`/points2`**, so remote view, Foxglove and the
+corridor follower work unchanged. The camera position (`camera_x`, `camera_y`, `camera_z`,
+`camera_pitch_deg`) is measured to the camera's left infrared imager, seen from behind the
+camera (depth is measured from it), and the driver publishes the rest of the TF tree
+(`camera_link` -> `camera_depth_optical_frame` ...). Settings: `config/realsense.yaml` and
+`config/realsense_low_power.yaml`, or `realsense_params:=<file>`.
+
+Measured on the Orange Pi 5 Plus over USB 3:
+
+| | `/points2` | Points per cloud | Driver CPU | Big cores busy |
+|---|---|---|---|---|
+| normal (848×480 depth, decimated to 424×240, coloured) | 15 Hz | ~75k | ~75% of one core | 18% |
+| `low_power:=true` (6 fps, no colour) | 6 Hz | ~95k | ~45% of one core | 2% |
+| for comparison: webcams with `stereo_depth.py` | 13.6 Hz | ~200k | ~260% | 64% |
+
+Notes:
+- The cloud is decimated to 424×240 because a full-size cloud is 4.4 MB, too much for the
+  Python nodes (remote view, corridor follower) to keep up with.
+- Points outside the narrower colour camera's view are kept uncoloured
+  (`allow_no_texture_points`), so the edges of the depth view (walls, rows) aren't lost.
+- The minimum distance is ~0.3 m at this resolution; the projector helps on plain
+  surfaces indoors but is washed out by sunlight, where natural texture takes over.
+- The IMU is published on `/camera/camera/imu` (gyro and accelerometer combined, 200 Hz).
+- Calibration, `rect_check.py`, `align_check.py`, the webcam camera settings and the
+  matcher settings (`stereo_depth.yaml`) don't apply to the RealSense.
+
+### Recording
+
+`scripts/record.sh` detects the RealSense and records the depth image (lossless PNG),
+the colour image (JPEG, when colour is on), camera info, the IMU and TF: about 2 MB/s.
+`replay:=true` replays **webcam** recordings only so far.
+
+The Python package `pyrealsense2` in `~/.local` is a separate pip install that doesn't see
+the camera (it doesn't match the source-built librealsense). The ROS driver doesn't use it.
 
 ---
 
@@ -60,6 +131,8 @@ Add `source /opt/ros/humble/setup.bash` to `~/.bashrc`, or run it in every new t
 ---
 
 ## Calibration
+
+The RealSense is calibrated at the factory; this section is for the webcams.
 
 Calibration measures each lens and the exact position of one camera relative to the
 other. Depth is only as good as the calibration. **Recalibrate whenever the cameras
@@ -202,6 +275,8 @@ Foxglove), small topics for remote viewing, and the Foxglove bridge. Look for
 
 | Option | Default | Description |
 |---|---|---|
+| `camera` | `realsense` | `realsense` (Intel D435i) or `webcams` (the two C920s); see [RealSense D435i](#realsense-d435i) |
+| `realsense_params` | (empty) | RealSense settings file; empty = `config/realsense.yaml`, or `config/realsense_low_power.yaml` with `low_power:=true` |
 | `outdoor` | `false` | `true` uses `config/capture_outdoor.yaml` (automatic exposure) instead of `config/capture_indoor.yaml` |
 | `camera_x` / `camera_y` / `camera_z` | `0.20` / `0.05` / `0.30` | m: left lens ahead of the robot centre, to the left of the centre line, above the ground |
 | `camera_pitch_deg` | `0.0` | degrees the cameras tilt down |
@@ -211,7 +286,7 @@ Foxglove), small topics for remote viewing, and the Foxglove bridge. Look for
 | `remote_view` | `true` | publish the small `/remote/...` topics |
 | `foxglove` | `true` | start the Foxglove bridge on port 8765 (if installed) |
 | `replay` | `false` | process a recording instead of the live cameras (see [Replaying a recording](#4-replaying-a-recording-at-your-desk)) |
-| `low_power` | `false` | `true` cuts current draw for battery power: depth at ~4–5 Hz on the low-power cores only (see [Power](#power)) |
+| `low_power` | `false` | `true` cuts current draw for battery power: RealSense depth at 6 Hz without colour; webcams depth at ~4–5 Hz on the low-power cores only (see [Power](#power)) |
 
 In RViz or Foxglove, set the fixed/display frame to `base_link`: the cloud is then
 upright, with the floor flat and the robot looking along x.
@@ -482,6 +557,10 @@ power bank could supply, and the Pi crashed. The board itself is rated for 5 V 4
 compute of `stereo_depth.py` (plus remote view and Wi-Fi streaming), mostly on the
 power-hungry big cores.
 
+With the RealSense, depth is computed on the camera and the Pi does far less: in normal
+mode the big cores are 18% busy (against 64% with the webcams), 2% with `low_power:=true`
+(see [RealSense D435i](#realsense-d435i)). The measurements below are for the webcams.
+
 ### Low-power mode
 
 ```bash
@@ -600,6 +679,8 @@ subscribes. Set with `--ros-args -p name:=value`.
 | `max_points` | `15000` | points kept in `/remote/points` (about 0.5 MB each); lower it on weak Wi-Fi |
 | `jpeg_quality` | `70` | JPEG quality of the image topics |
 | `image_scale` | `0.5` | image size relative to full resolution |
+| `image_topic` | `/stereo_sync/left/image_raw` | camera image to send (the launch file sets the RealSense colour image) |
+| `depth_topic` | (empty) | empty: colour `/disparity`; a depth image topic (the launch file sets the RealSense's) is coloured instead |
 
 ### Matcher (`config/stereo_depth.yaml`)
 
@@ -816,4 +897,5 @@ is about 1 cm at 1 m, 3 cm at 2 m and 7 cm at 3 m. The useful range is roughly
 - Rigid aluminium camera bar, raised ~45 cm and tilted ~20° down; recalibrate on it.
 - One launch file for capture, settings, stereo processing, TF and the Foxglove bridge.
 - Furrow-following node: ground plane, height map, furrow contour, steering, from `/points2`.
-- WHEELTEC N100 IMU on the camera bar, then visual-inertial odometry (RTAB-Map or VINS-Fusion).
+- Visual-inertial odometry (RTAB-Map or VINS-Fusion) from the D435i's depth and its built-in IMU.
+- Replay for RealSense recordings (decompress depth, then `depth_image_proc` to rebuild the cloud).
