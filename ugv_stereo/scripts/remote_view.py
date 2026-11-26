@@ -9,7 +9,10 @@ Publishes:
 Each is only produced while something (e.g. Foxglove) is subscribed.
 
 Parameters: rate (Hz, default 5), cloud_rate (Hz, default 2), max_points
-(default 15000), jpeg_quality (default 70), image_scale (default 0.5).
+(default 15000), jpeg_quality (default 70), image_scale (default 0.5),
+image_topic (default /stereo_sync/left/image_raw), depth_topic (default empty:
+colour /disparity; set it to a depth image topic, e.g. the RealSense's
+/camera/camera/depth/image_rect_raw, to colour that instead).
 """
 import array
 import time
@@ -21,7 +24,7 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage, Image, PointCloud2
 from stereo_msgs.msg import DisparityImage
 
-from remote_view_ops import colorize_disparity, encode_jpeg, thin_cloud
+from remote_view_ops import colorize_depth, colorize_disparity, encode_jpeg, thin_cloud
 
 # Reliable, newest message only. Best-effort delivery (the usual sensor-data
 # setting) silently drops large messages such as a 4.9 MB point cloud: if any
@@ -44,8 +47,13 @@ class RemoteView(Node):
         self.left_pub = self.create_publisher(CompressedImage, '/remote/left/compressed', 2)
         self.disp_pub = self.create_publisher(CompressedImage, '/remote/disparity/compressed', 2)
         self.cloud_pub = self.create_publisher(PointCloud2, '/remote/points', 2)
-        self.create_subscription(Image, '/stereo_sync/left/image_raw', self.on_left, LATEST_RELIABLE)
-        self.create_subscription(DisparityImage, '/disparity', self.on_disparity, LATEST_RELIABLE)
+        image_topic = g('image_topic', '/stereo_sync/left/image_raw')
+        depth_topic = g('depth_topic', '')
+        self.create_subscription(Image, image_topic, self.on_left, LATEST_RELIABLE)
+        if depth_topic:
+            self.create_subscription(Image, depth_topic, self.on_depth, LATEST_RELIABLE)
+        else:
+            self.create_subscription(DisparityImage, '/disparity', self.on_disparity, LATEST_RELIABLE)
         self.create_subscription(PointCloud2, '/points2', self.on_cloud, LATEST_RELIABLE)
         self.get_logger().info('remote view running: /remote/left/compressed, '
                                '/remote/disparity/compressed, /remote/points')
@@ -79,6 +87,12 @@ class RemoteView(Node):
             img, _ = colorize_disparity(disp, msg.min_disparity, msg.max_disparity,
                                         f=msg.f, baseline=msg.t, scale=self.scale)
             self.publish_jpeg(self.disp_pub, msg.image.header, encode_jpeg(img, self.quality))
+
+    def on_depth(self, msg):
+        if self.due('disp', self.period, self.disp_pub):
+            depth = self.bridge.imgmsg_to_cv2(msg, 'passthrough')       # 16UC1 mm or 32FC1 m
+            img, _ = colorize_depth(depth, scale=self.scale)
+            self.publish_jpeg(self.disp_pub, msg.header, encode_jpeg(img, self.quality))
 
     def on_cloud(self, msg):
         if not self.due('cloud', self.cloud_period, self.cloud_pub):

@@ -35,6 +35,17 @@ def colorize_disparity(disp, min_disp, max_disp, f=None, baseline=None, scale=0.
     return img, valid_pct
 
 
+def colorize_depth(depth, near=0.3, far=6.0, scale=0.5):
+    """Colour a depth image (metres, or millimetres if integer; 0 = no depth) the same way
+    as colorize_disparity: near = warm, far = cool, with a distance scale."""
+    z = np.asarray(depth)
+    z = z.astype(np.float32) / 1000.0 if np.issubdtype(z.dtype, np.integer) else z.astype(np.float32)
+    k = 100.0                                   # pseudo-disparity = k / z, so the scale reads in metres
+    with np.errstate(divide='ignore', invalid='ignore'):
+        d = np.where(np.isfinite(z) & (z > 0), k / z, 0.0)
+    return colorize_disparity(d, k / far, k / near, f=1.0, baseline=k, scale=scale)
+
+
 def encode_jpeg(img, quality=70, scale=1.0):
     if scale != 1.0:
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)

@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
-from remote_view_ops import colorize_disparity, encode_jpeg, thin_cloud  # noqa: E402
+from remote_view_ops import colorize_depth, colorize_disparity, encode_jpeg, thin_cloud  # noqa: E402
 
 
 def main():
@@ -26,6 +26,18 @@ def main():
     raw_kb, jpg_kb = 640 * 480 * 3 / 1024, len(jpg) / 1024
     print(f'disparity view: {pct:.0f}% matched, {jpg_kb:.0f} kB as JPEG (raw camera image {raw_kb:.0f} kB)')
     assert jpg_kb < 60
+
+    # RealSense depth image: millimetres, 0 = no depth; near must come out warm (red), far cool (blue)
+    depth = np.zeros((240, 424), np.uint16)
+    depth[:, :212] = 500                         # 0.5 m
+    depth[:, 212:] = 4000                        # 4 m
+    depth[:20] = 0
+    img, pct = colorize_depth(depth, scale=1.0)
+    assert 88 < pct < 94, pct
+    assert (img[10, 350] == 0).all(), 'no depth must be black'
+    near, far = img[120, 100].astype(int), img[120, 300].astype(int)
+    assert near[2] > near[0] and far[0] > far[2], (near, far)   # BGR: red near, blue far
+    print(f'depth view (RealSense): {pct:.0f}% with depth, near drawn warm and far cool')
 
     cam = (np.random.default_rng(0).uniform(0, 255, (480, 640, 3))).astype(np.uint8)
     cam = cv2.GaussianBlur(cam, (0, 0), 3)

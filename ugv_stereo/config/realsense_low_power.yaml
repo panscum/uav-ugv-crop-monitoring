@@ -1,0 +1,19 @@
+# Intel RealSense D435i, low-power version (low_power:=true): depth at 6 fps, no colour.
+# Measured on the Orange Pi 5 Plus: the driver uses ~45% of one core and the big
+# cores stay almost idle (2% busy), against ~75% and 18% for config/realsense.yaml.
+/camera/camera:
+  ros__parameters:
+    enable_depth: true
+    depth_module.depth_profile: 848,480,6
+    enable_color: false                      # remote view then shows depth only
+    enable_infra1: false
+    enable_infra2: false
+    decimation_filter.enable: true
+    decimation_filter.filter_magnitude: 2
+    pointcloud.enable: true
+    pointcloud.stream_filter: 0              # no colour texture
+    pointcloud.ordered_pc: false
+    enable_gyro: true
+    enable_accel: true
+    unite_imu_method: 2
+    publish_tf: true
