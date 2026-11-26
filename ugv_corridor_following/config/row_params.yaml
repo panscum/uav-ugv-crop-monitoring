@@ -1,0 +1,32 @@
+# corridor_follower.py settings for crop rows: the "walls" are the raised ground (and plants)
+# on each side of the furrow the robot drives in. Used by launch/row_follow.launch.py.
+# camera_height and camera_pitch_deg are set by the launch file from camera_z / camera_pitch_deg.
+# Every value can be changed while running:  ros2 param set /corridor_follower wall_min_height 0.08
+/corridor_follower:
+  ros__parameters:
+    cloud_topic: /points2
+    max_points: 12000            # random subsample of the cloud per frame (speed)
+
+    # --- camera mounting (overridden by the launch file) ---
+    camera_height: 0.45          # m, camera above the furrow floor
+    camera_pitch_deg: 25.0       # degrees tilted down
+
+    # --- the raised sides ---
+    wall_min_height: 0.06        # m above the furrow floor; lower than this counts as floor
+    wall_max_height: 0.60        # m; ignores tall plants/people above this
+    wall_min_forward: 0.4        # m ahead
+    wall_max_forward: 2.0        # m ahead; shorter look-ahead follows bends better
+    wall_max_lateral: 1.5        # m to each side
+    wall_tolerance: 0.05         # m, how far a point may be from the side line
+    wall_min_inliers: 40
+    wall_min_extent: 0.5         # m of side that must be visible along the row
+
+    # --- steering: angular = k_offset * offset + k_heading * heading ---
+    k_offset: 1.0                # rad/s per metre off-centre
+    k_heading: 1.5               # rad/s per radian turned
+    max_angular: 1.0             # rad/s; row_drive.py --max-angular must match
+    smoothing: 0.5               # weight of the newest frame (1 = no smoothing)
+
+    # --- driving is done by row_drive.py, not by the follower's own /corridor/cmd_vel ---
+    drive: false
+    timeout: 0.5

@@ -7,6 +7,7 @@ import time
 class SerialLink:
     def __init__(self, port="/dev/ttyUSB0", baudrate=921600):
         import serial
+        self.forward_cap_us, self.max_run_s = 1550, 10.0     # V4 limits until STATUS says otherwise
         self.session = None
         self.seq = 0
         self.request_id = 0
@@ -26,7 +27,7 @@ class SerialLink:
             self.port.reset_input_buffer()
             self.port.write(b"\n")  # End any partial frame left by a prior client.
             status = self.status()
-            self.validate_status(status)
+            self.forward_cap_us, self.max_run_s = self.validate_status(status)
             if status.get("active") is not False:
                 raise RuntimeError("ESP already active; STOP required before a new test")
         except BaseException:
@@ -35,10 +36,17 @@ class SerialLink:
 
     @staticmethod
     def validate_status(status):
-        required = dict(transport="usb_serial", stop_us=1500,
-                        centre_us=1700, forward_cap_us=1550, watchdog_ms=250, max_run_ms=10000)
-        if status.get("firmware") not in ("UGV_SERIAL_V1", "UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4") or any(status.get(k) != v for k, v in required.items()):
+        """Check this is the car's ESP with known limits. Returns (forward_cap_us, max_run_s)."""
+        required = dict(transport="usb_serial", stop_us=1500, centre_us=1700, watchdog_ms=250)
+        if status.get("firmware") == "UGV_SERIAL_V5":
+            limits = dict(forward_cap_us=1560, max_run_ms=300000)   # heavier car; row following
+        elif status.get("firmware") in ("UGV_SERIAL_V1", "UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4"):
+            limits = dict(forward_cap_us=1550, max_run_ms=10000)
+        else:
+            limits = None
+        if limits is None or any(status.get(k) != v for k, v in dict(required, **limits).items()):
             raise RuntimeError("Wrong USB firmware/limits or wrong serial device; use the ESP, not the IMU")
+        return limits["forward_cap_us"], limits["max_run_ms"] / 1000
 
     def exchange(self, verb, *arguments):
         self.request_id += 1
@@ -81,16 +89,17 @@ class SerialLink:
         return self.exchange("STATUS")
 
     def arm(self, duration, config=None):
-        if not math.isfinite(duration) or not .1 <= duration <= 10:
-            raise ValueError("Duration must be 0.1..10 seconds")
+        # checked before anything is sent; the limit comes from the board's last STATUS
+        if not math.isfinite(duration) or not .1 <= duration <= getattr(self, "max_run_s", 10.0):
+            raise ValueError(f"Duration must be 0.1..{getattr(self, 'max_run_s', 10.0):g} seconds")
         status = self.status()
-        self.validate_status(status)
+        self.forward_cap_us, self.max_run_s = self.validate_status(status)
         minimum = (config or {}).get("drive_steering_min_us", 1670)
         maximum = (config or {}).get("drive_steering_max_us", 1730)
         if type(minimum) is not int or type(maximum) is not int or not 1400 <= minimum <= 1700 <= maximum <= 1900:
             raise ValueError("Invalid drive steering bounds")
         if minimum < 1670 or maximum > 1730:
-            if (status.get("firmware") != "UGV_SERIAL_V4" or
+            if (status.get("firmware") not in ("UGV_SERIAL_V4", "UGV_SERIAL_V5") or
                     status.get("drive_steering_min_us") != 1400 or status.get("drive_steering_max_us") != 1900):
                 raise RuntimeError("Upload UGV_SERIAL_V4 firmware for wider drive steering")
         self.drive_steering_bounds = minimum, maximum
@@ -101,15 +110,16 @@ class SerialLink:
         self.session, self.seq = token, 0
 
     def send(self, throttle, steer):
-        if not self.session or type(throttle) is not int or throttle not in (1500,1550) or type(steer) is not int or not getattr(self, "drive_steering_bounds", (1670, 1730))[0] <= steer <= getattr(self, "drive_steering_bounds", (1670, 1730))[1]:
+        cap = getattr(self, "forward_cap_us", 1550)
+        if not self.session or type(throttle) is not int or not (throttle == 1500 or 1550 <= throttle <= cap) or type(steer) is not int or not getattr(self, "drive_steering_bounds", (1670, 1730))[0] <= steer <= getattr(self, "drive_steering_bounds", (1670, 1730))[1]:
             raise ValueError("Not armed or invalid actuator command")
         self.seq += 1
         self.exchange("CMD",self.session,self.seq,throttle,steer)
 
     def arm_steering(self):
         status = self.status()
-        self.validate_status(status)
-        if (status.get("firmware") not in ("UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4") or
+        self.forward_cap_us, self.max_run_s = self.validate_status(status)
+        if (status.get("firmware") not in ("UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4", "UGV_SERIAL_V5") or
                 status.get("steering_hold") is not True or
                 status.get("steering_min_us") != 1300 or status.get("steering_max_us") != 2000):
             raise RuntimeError("Upload UGV_SERIAL_V2 firmware for interactive steering")

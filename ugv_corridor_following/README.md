@@ -11,6 +11,12 @@ ugv_stereo ─▶ /points2 ─▶ corridor_follower.py ─▶ /corridor/steering
                               └─▶ /corridor/debug_image  (top-down view)
 ```
 
+**Taking it to the field to follow crop rows: see [FIELD_GUIDE.md](FIELD_GUIDE.md)** (what to
+switch on, the commands, how it drives the car, and the failsafes). In short:
+`ros2 launch launch/row_follow.launch.py camera_z:=... camera_pitch_deg:=...` (camera + row
+follower with `config/row_params.yaml`) and `python3 scripts/row_drive.py --drive` (drives the
+car through the ESP8266; `g` = go, any key = stop).
+
 - [Setup](#setup)
 - [Running](#running)
 - [Testing on the robot](#testing-on-the-robot)
@@ -114,7 +120,13 @@ Check that each step works before moving to the next.
 
 ## Driving the car
 
-This section doesn't drive the car by itself. On this robot, steering and throttle go
+`scripts/row_drive.py` is the bridge described below, with failsafes; see
+[FIELD_GUIDE.md](FIELD_GUIDE.md). It needs the car's ESP to run firmware UGV_SERIAL_V5.
+When running `corridor_follower.py` by hand rather than through a launch file, set
+`OPENBLAS_NUM_THREADS=1` first: otherwise NumPy spreads its maths over all cores and the
+follower used 545% CPU (35% with one thread, and faster).
+
+The rest of this section is the original note. On this robot, steering and throttle go
 through the ESP8266's serial protocol in
 [`ugv_pose_estimation/ugv/pose_receiver`](../ugv_pose_estimation/ugv/pose_receiver/)
 (ARM / CMD / STOP, session tokens and a 250 ms command watchdog). A small bridge is needed
