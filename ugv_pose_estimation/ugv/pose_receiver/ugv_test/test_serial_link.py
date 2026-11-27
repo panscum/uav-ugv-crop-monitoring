@@ -36,6 +36,22 @@ class SerialTests(unittest.TestCase):
             with self.assertRaises(ValueError):l.send(t,1700)
         l=link();l.session='a'*32
         with self.assertRaises(ValueError):l.send(1560,1700)    # V4 board: 1550 only
+    def test_arm_full_steering_range_v5(self):
+        # what row_drive.py does: arm with the full 1400-1900 driving range on a V5 board
+        v5=dict(firmware='UGV_SERIAL_V5',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1560,
+                watchdog_ms=250,max_run_ms=300000,drive_steering_min_us=1400,drive_steering_max_us=1900)
+        class V5Port(Port):
+            def write(self,b):
+                words=b.decode().split()
+                if words[0]=='STATUS':
+                    self.writes.append(b);self.data.extend(json.dumps(dict(v5,id=int(words[1]),ok=True)).encode()+b'\n');return len(b)
+                return Port.write(self,b)
+        l=link();l.port=V5Port();l.max_run_s=300.0
+        l.arm(62,config=dict(drive_steering_min_us=1400,drive_steering_max_us=1900))
+        for steer in (1500,1600,1700,1800,1900):l.send(1560,steer)
+        l=link();l.port=V5Port();l.max_run_s=300.0
+        l.arm(62)                                   # without the config: the narrow default window
+        with self.assertRaises(ValueError):l.send(1560,1800)
     def test_matching_response_id(self):
         l=link();l.port.stale=True;self.assertEqual(l.exchange('STOP')['id'],1)
     def test_command_requires_session_and_limits(self):
