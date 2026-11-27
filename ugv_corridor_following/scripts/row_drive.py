@@ -37,7 +37,7 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Empty, Float32MultiArray, String
 
-from row_drive_logic import CENTRE_US, STOP_US, Config, RowDrive
+from row_drive_logic import CENTRE_US, STEER_MAX_US, STEER_MIN_US, STOP_US, Config, RowDrive
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'ugv_pose_estimation', 'ugv', 'pose_receiver'))
@@ -193,7 +193,12 @@ def main():
                 try:
                     if cmd and link:
                         if not session:
-                            link.arm(min(cfg.max_run_s + 2, link.max_run_s))
+                            # The full driving steering range must be requested explicitly:
+                            # SerialLink.arm() otherwise limits steering to 1670-1730 us and
+                            # send() would refuse any real correction.
+                            link.arm(min(cfg.max_run_s + 2, link.max_run_s),
+                                     config={'drive_steering_min_us': STEER_MIN_US,
+                                             'drive_steering_max_us': STEER_MAX_US})
                             session = True
                         link.send(*cmd)
                     elif session:
