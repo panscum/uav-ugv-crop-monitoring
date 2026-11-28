@@ -1,285 +1,94 @@
 # Crop-row following: checklist
 
-Every command in order, and exactly what you should see. If what you see doesn't match,
-stop and look at **"If it doesn't match"** under that step. Background and explanations are in
-[FIELD_GUIDE.md](FIELD_GUIDE.md).
+Do the parts in order and **don't skip to driving**. If something doesn't match "You see", stop there.
+Why things are the way they are: [FIELD_GUIDE.md](FIELD_GUIDE.md).
 
-Conventions: lines in `code` boxes are typed on the laptop, in an SSH terminal on the Pi.
-Text after "You see" is what the Pi prints (times and numbers will differ).
+On 29 Nov 2026 the first drives steered the wrong way into a wall. The causes are fixed and checked
+against that recording and in simulation, but **the fixed version has not driven the car yet**.
 
----
-
-## Part A: once, tonight (robot on a box, wheels off the ground)
-
-### A1. Connect to the Pi
-
-Laptop and Pi on the same Wi-Fi (or the phone hotspot). On the laptop, open a terminal:
+## 1. Start (two SSH terminals on the Pi)
 
 ```bash
 ssh orangepi@orangepi-desktop.local
+cd ~/uav-ugv-crop-monitoring && git pull && cd ugv_corridor_following
 ```
 
-**You see:** a password prompt, then `orangepi@orangepi-desktop:~$`.
-
-**If it doesn't match:** `Could not resolve hostname` → use the Pi's address instead (on a
-monitor, run `hostname -I`, or look in the hotspot's connected devices): `ssh orangepi@<address>`.
-
-### A2. Get the latest code
+Terminal 1, with YOUR camera height (m) and tilt (degrees down):
 
 ```bash
-cd ~/uav-ugv-crop-monitoring && git pull
+# indoor corridor with walls
+ros2 launch launch/row_follow.launch.py camera_z:=0.185 camera_pitch_deg:=11.5 row_params:=config/corridor_params.yaml
+# crop row (raised sides 6-60 cm)
+ros2 launch launch/row_follow.launch.py camera_z:=0.185 camera_pitch_deg:=11.5
 ```
+**You see** `Device USB type: 3.2`, `RealSense Node Is Up!`, then `offset ... heading ...` lines.
+USB type 2.1: move the camera to a blue port. Battery weak: add `depth:=low`. Want colour: `depth:=colour`.
 
-**You see:** `Already up to date.` (or a list of updated files).
-
-### A3. Check the car's ESP has firmware V5 (nothing moves)
-
-```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-python3 scripts/row_drive.py --drive
-```
-
-**You see:**
-```
-Opening the ESP on /dev/serial/by-id/usb-1a86_USB2.0-Serial-if00-port0 ...
-ESP ready: forward throttle up to 1560 us, sessions up to 300 s
-DRIVE. Throttle 1560 us, steering 1700 +- 200 us (direction +1).
-Keys: g = go, any other key = STOP, q = quit.
-IDLE: press g to drive | row not in view
-```
-Press **q**. **You see:** `Stopped and disconnected.`
-
-**If it doesn't match:**
-- `The ESP allows forward throttle up to 1550 us` → the ESP has the old firmware: upload V5 (FIELD_GUIDE.md, "Tonight" step 2, with the motor battery disconnected).
-- `Wrong USB firmware/limits or wrong serial device` or `could not open port` → another program has the ESP open (close it), or the ESP's USB cable is loose.
-
-### A4. Steering direction check
-
-Motor battery **connected**, robot on the box, wheels free. The firmware keeps the throttle at
-1500 (no drive) in this mode.
+## 2. Steering direction (on a box, wheels free, motor battery on)
 
 ```bash
 python3 scripts/row_drive.py --drive --check-steering
 ```
+**You see, and the front wheels do:** `1725 STRAIGHT`, `1550 LEFT`, `1725 STRAIGHT`, `1900 RIGHT`, `1725 STRAIGHT`
+(left and right seen from behind). The motors don't run.
+- LEFT and RIGHT swapped: **do not drive.** Repeat with `--steer-direction 1`, and use that on every command.
+- STRAIGHT not straight: repeat with e.g. `--centre 1715`; a larger pulse turns right. Use it on every command.
 
-**You see** (one line at a time, each held for 1.5–2.5 s), **and the front wheels do this:**
-```
-  1700 us: the front wheels should now point centre     -> straight
-  1900 us: the front wheels should now point LEFT       -> turned LEFT
-  1700 us: the front wheels should now point centre     -> straight
-  1500 us: the front wheels should now point RIGHT      -> turned RIGHT
-  1700 us: the front wheels should now point centre     -> straight
-If LEFT and RIGHT were swapped, run with --steer-direction -1 (and use it every time).
-```
-Left and right are as seen **from behind the robot, looking forward**.
-
-**If it doesn't match:**
-- Wheels turned RIGHT when it said LEFT → write down **`--steer-direction -1`** and add it to every `row_drive.py` command below.
-- Wheels didn't move → steering servo power/plug; motor battery on?
-
-### A5. Wheels-off-the-ground drive test
-
-Still on the box. You need **two SSH terminals** (repeat A1 for the second).
-
-**Terminal 1:**
-```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-ros2 launch launch/row_follow.launch.py camera_z:=0.45 camera_pitch_deg:=25
-```
-
-**You see** within ~10 s (among many other lines):
-```
-[foxglove_bridge]: Server listening on port 8765
-[corridor_follower]: corridor follower listening on /points2; drive=False, speed=0.0 m/s
-[camera.camera]: Device USB type: 3.2
-[camera.camera]: Open profile: stream_type: Depth(0), Format: Z16, Width: 848, Height: 480, FPS: 6
-[camera.camera]: RealSense Node Is Up!
-```
-then, every second or two, either
-```
-[corridor_follower]: no corridor estimate: no walls found
-```
-(nothing that looks like a row in view, normal on a desk) or
-```
-[corridor_follower]: offset +0.13 m, heading +1.3 deg, steer +0.04 rad/s (53 ms)
-```
-Leave terminal 1 running.
-
-**If it doesn't match:**
-- `Device USB type: 2.1` → the camera is on USB 2: move it to a **blue** USB 3 port, use a USB 3 cable, Ctrl+C and start again.
-- `No RealSense devices were found` → camera unplugged: plug in, Ctrl+C, start again.
-- `Package 'realsense2_camera' not found` → run `source ~/realsense_ws/install/local_setup.bash` and try again.
-
-Put two raised things (boxes, bricks, books) in front of the camera, ~0.8 m apart and ~1 m
-ahead, so it sees a "furrow" between them.
-
-**Terminal 2** (add `--steer-direction -1` if A4 said so):
-```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-python3 scripts/row_drive.py --drive
-```
-
-**You see:** the same first four lines as in A3, then a status line that updates twice a second:
-```
-IDLE: press g to drive | row IN VIEW
-```
-(`row not in view` → move the boxes until it says `IN VIEW`.)
-
-Press **g**. **You see:**
-```
->>> GO: driving
-DRIVING   0.3 s | throttle 1560 | steer +0.07 -> 1714 us | row offset +0.15 m, heading -5.4 deg
-```
-**and the wheels spin and steer.** Now test every stop. After each one, press **g** to go again.
-
-| Do this | You see | Wheels |
-|---|---|---|
-| press **space** (any key except g) | `### STOPPED: stopped by key press` | stop at once, straighten |
-| press **g**, then cover the camera with your hand | `### STOPPED: row lost: no valid estimate for 1 s` | stop within ~1 s |
-| press **g**, then press **Ctrl+C in terminal 1** | `### STOPPED: no data from the row follower for 1 s (camera or follower stopped)` | stop within ~1 s |
-| (restart terminal 1 with the same command; wait for `RealSense Node Is Up!`) | | |
-| press **g**, then **q** | `Stopped and disconnected.` | stop at once |
-
-Note **how fast the wheels spin at 1560**. Too fast for a first run → use `--throttle 1555` in the
-field.
-
-**If it doesn't match:**
-- `>>> not starting: no row in view: the follower has no valid estimate` → the follower doesn't see two sides; move the boxes, check terminal 1 shows `offset ...` lines.
-- Wheels don't spin at 1560 → motor battery, ESC switched on/armed; 1560 may be inside the ESC's dead band on this car.
-- Wheels steer the wrong way for the side they should correct → `--steer-direction` is wrong (A4).
-
-Finish: **q** in terminal 2, **Ctrl+C** in terminal 1.
-
----
-
-## Part B: in the field
-
-### B1. Power up
-
-1. Car battery in, ESC on.
-2. Pi powered from the power bank with a short, thick USB-C cable.
-3. RealSense in a **blue USB 3** port on the Pi.
-4. Don't use the Pi's desktop or open apps on it (it can brown out on the power bank).
-
-### B2. Connect
-
-Laptop on the phone hotspot (the Pi joins it automatically if it has before). Open **two**
-terminals and in each:
+## 3. Gyro (robot held still, then turned by hand)
 
 ```bash
-ssh orangepi@orangepi-desktop.local
+python3 scripts/row_drive.py
 ```
+(a dry run: nothing is sent to the car). **You see** `IDLE ... row IN VIEW | gyro +0`. Turn the robot by
+hand to the **left**: the gyro number goes **positive**; to the right, **negative**. If not, stop: don't drive.
+`NO GYRO`: hold it still for 2 s. Press **q**.
 
-**You see:** `orangepi@orangepi-desktop:~$`. (If not: see A1.)
-
-### B3. Measure the camera
-
-Measure the camera lens's **height above the furrow floor** (metres) and how many **degrees it
-tilts down**. Roughly is fine. Put your numbers in place of `0.45` and `25` below.
-
-### B4. Terminal 1: camera and row follower
+## 4. Stops (on the box)
 
 ```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-ros2 launch launch/row_follow.launch.py camera_z:=0.45 camera_pitch_deg:=25
+python3 scripts/row_drive.py --drive --max-run 5
 ```
+Press **g**, then check each stop: **space**; covering the camera (within about 1 s); closing the terminal.
+The wheels should stop each time. On the box it may also stop with "turning AGAINST the steering" or at a
+time limit: that's fine here.
 
-**You see:** as in A5: `Device USB type: 3.2`, `RealSense Node Is Up!`, then with the robot in a
-furrow, lines like
-```
-[corridor_follower]: offset -0.04 m, heading +2.0 deg, steer +0.01 rad/s (55 ms)
-```
-**Offset** should be small (within ±0.1 m) when the robot is in the middle of the furrow, and
-**heading** small when it points along the row.
+## 5. First ground run: 3 seconds
 
-**If it doesn't match:**
-- Keeps saying `no walls found` in a furrow → ridges lower than 6 cm: in any terminal, `ros2 param set /corridor_follower wall_min_height 0.04`; sides more than 1.5 m apart: `ros2 param set /corridor_follower wall_max_lateral 2.0`.
-- `one wall and no width yet` → it sees only one side: centre the robot so it sees both.
+Robot on the floor, **centred**, pointing along the row, 5 m or more clear ahead, someone walking next to it
+with a hand ready to lift it.
 
-### B5. Foxglove (optional, recommended)
-
-On the laptop, Foxglove → Open connection → `ws://orangepi-desktop.local:8765`.
-Add an Image panel with **`/corridor/debug_image`**. **You see** a top-down view with two lines
-along the ridges and the robot's position between them.
-
-### B6. Place the robot
-
-In the furrow, roughly centred, pointing along the row. Someone stands next to it, ready to pick
-it up or switch it off.
-
-### B7. Terminal 2: drive
-
-(add `--steer-direction -1` if A4 said so; `--throttle 1555` if 1560 was too fast)
 ```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-python3 scripts/row_drive.py --drive
+python3 scripts/row_drive.py --drive --throttle 1550 --max-run 3
 ```
+Press **g**. Watch which way it corrects: if it starts 10 cm left of centre it should steer **right**.
+Then 5 s, then 10 s (`--max-run 10` is the default). Only raise the throttle (1555, then 1560) if it doesn't move.
 
-**You see:**
-```
-ESP ready: forward throttle up to 1560 us, sessions up to 300 s
-...
-IDLE: press g to drive | row IN VIEW
-```
+## 6. Every run
 
-### B8. Go
+`g` = go, **any other key = STOP** (it coasts: there is no brake). It refuses to start unless both sides are in
+view, it is within 15 degrees of the row and 0.6 m of the centre, and the gyro is running.
 
-Press **g**. **You see** `>>> GO: driving` and the status line counting up:
-```
-DRIVING   4.2 s | throttle 1560 | steer -0.12 -> 1676 us | row offset -0.06 m, heading +1.8 deg
-```
-The robot drives forward and steers to stay between the ridges.
-
-### B9. Stop
-
-**Press space** (any key except g). **You see** `### STOPPED: stopped by key press`. The car coasts
-to a halt (neutral is not a brake).
-
-It also stops **by itself**, and prints why:
-
-| You see | Why |
+| It prints | Why |
 |---|---|
-| `### STOPPED: row lost: no valid estimate for 1 s` | end of the row, a gap, or it lost the ridges |
-| `### STOPPED: no data from the row follower for 1 s (camera or follower stopped)` | terminal 1 stopped or the camera dropped out |
-| `### STOPPED: steering at full lock for 3 s` | it was turning hard for 3 s: not following anything sensible |
-| `### STOPPED: run time limit (60 s)` | 60 s of driving (`--max-run 120` for longer) |
-| `### STOPPED: ESP link error: ...` | USB to the ESP failed: check the cable |
-| `### STOPPED: stop requested on /row_drive/stop` | someone sent the remote stop |
-| (nothing: terminal froze, SSH dropped) | the car stops by itself within 0.25 s (ESP watchdog) or at once (SSH drop) |
+| `turning AGAINST the steering` | reversed steering, wheels jammed, or it hit something. **Go back to step 2.** |
+| `row lost` | no believable estimate for 0.6 s (end of the row, gap, or jumps that were rejected) |
+| `only one side seen` | one side missing for 1.5 s |
+| `turned ... deg from the row` / `m from the row centre` | beyond 25 degrees / 1 m |
+| `steering at full lock` | 1.5 s at full lock |
+| `run time limit` | 10 s (`--max-run 30` once it behaves) |
+| `no data` / `gyro data stopped` / `ESP link error` | terminal 1, the camera or the ESP cable |
 
-### B10. Again
+Record every run (third terminal): `bash ~/uav-ugv-crop-monitoring/ugv_stereo/scripts/record.sh`. The driver also logs to `~/row_logs/`.
 
-Put it back in a furrow, check `row IN VIEW`, press **g**.
-
-### B11. Finish
-
-Terminal 2: **q** → `Stopped and disconnected.`
-Terminal 1: **Ctrl+C**.
-Then switch off the car, then the Pi (`sudo poweroff`, or unplug once the terminals are closed).
-
----
-
-## Emergency stops, from fastest to slowest
-
-1. **Pick it up / switch the car off.**
-2. **Press any key** in terminal 2 (space).
-3. **Close terminal 2**, or turn off the laptop's Wi-Fi: the SSH connection drops and it stops.
-4. From any other terminal: `ros2 topic pub --once /row_drive/stop std_msgs/msg/Empty`
-5. If the Pi crashes or the program freezes, the ESP stops the car by itself within 0.25 s.
-
-**Never** run `row_drive.py` inside `tmux`, `screen` or with `nohup`: then losing the connection
-wouldn't stop it.
-
----
-
-## Tuning while it runs (any terminal)
+## 7. Tuning (while it runs, any terminal)
 
 | Problem | Command |
 |---|---|
-| weaves left and right | `ros2 param set /corridor_follower k_offset 0.6` and `ros2 param set /corridor_follower k_heading 1.0` |
-| reacts too slowly, drifts | `ros2 param set /corridor_follower k_offset 1.5` and `ros2 param set /corridor_follower k_heading 2.0` |
-| cuts bends | `ros2 param set /corridor_follower wall_max_forward 1.5` |
-| doesn't see low ridges | `ros2 param set /corridor_follower wall_min_height 0.04` |
-| mistakes bumps for ridges | `ros2 param set /corridor_follower wall_min_height 0.08` |
-| stops at gaps in the crop | restart terminal 2 with `--lost 2` |
-| too fast / steering too strong | restart terminal 2 with `--throttle 1555` / `--steer-range 150` |
+| weaves | `ros2 param set /row_drive k_heading 1.2` and `ros2 param set /row_drive k_offset 0.5` |
+| too slow to correct | `ros2 param set /row_drive k_offset 0.9` |
+| low ridges not seen | `ros2 param set /corridor_follower wall_min_height 0.04` |
+| bumps taken for ridges | `ros2 param set /corridor_follower wall_min_height 0.08` |
+| row wider than 3 m | `ros2 param set /corridor_follower wall_max_lateral 2.5` |
+
+Emergency: pick it up, any key, close the terminal, or `ros2 topic pub --once /row_drive/stop std_msgs/msg/Empty`.
+**Never** run `row_drive.py` inside tmux, screen or nohup.
