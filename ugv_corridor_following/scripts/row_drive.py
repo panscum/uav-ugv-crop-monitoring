@@ -136,7 +136,7 @@ class Keyboard:
 def check_steering(link, cfg):
     """Steering-only session (the firmware locks throttle at 1500): centre, LEFT, centre, RIGHT."""
     def pulse(sign):
-        return max(STEER_MIN_US, min(STEER_MAX_US, cfg.centre_us + sign * cfg.steer_direction * cfg.steer_range_us))
+        return max(STEER_MIN_US, min(cfg.steer_max_us, cfg.centre_us + sign * cfg.steer_direction * cfg.steer_range_us))
     left, right = pulse(1), pulse(-1)
     steps = [(cfg.centre_us, 1.5, 'STRAIGHT'), (left, 3.0, 'LEFT'), (cfg.centre_us, 1.5, 'STRAIGHT'),
              (right, 3.0, 'RIGHT'), (cfg.centre_us, 1.5, 'STRAIGHT')]
@@ -163,7 +163,7 @@ def main():
     ap.add_argument('--throttle', type=int, default=1560, help='forward throttle in us while driving (1550-1560)')
     c = Config()
     ap.add_argument('--centre', type=int, default=c.centre_us, help='steering pulse that drives straight')
-    ap.add_argument('--steer-range', type=int, default=c.steer_range_us, help='full steering = centre +- this many us (cut off at 1400 and 1900)')
+    ap.add_argument('--steer-range', type=int, default=c.steer_range_us, help='full steering = centre +- this many us (cut off at the firmware limits)')
     ap.add_argument('--steer-direction', type=int, choices=(1, -1), default=c.steer_direction,
                     help='+1 if a larger pulse turns left, -1 if right (this car); see --check-steering')
     ap.add_argument('--k-offset', type=float, default=c.k_offset, help='steering per metre off-centre')
@@ -207,6 +207,9 @@ def main():
             raise SystemExit(f'The ESP allows forward throttle up to {link.forward_cap_us} us; '
                              f'upload firmware UGV_SERIAL_V5 for {a.throttle} (see FIELD_GUIDE.md)')
         print(f'ESP ready: forward throttle up to {link.forward_cap_us} us, sessions up to {link.max_run_s:g} s')
+        cfg.steer_max_us = link.steer_max_us(link.status())
+        if cfg.steer_max_us < STEER_MAX_US:
+            print(f'NOTE: this ESP firmware stops steering at {cfg.steer_max_us} us; upload UGV_SERIAL_V6 for {STEER_MAX_US}')
     if a.check_steering:
         if not link:
             raise SystemExit('--check-steering needs --drive (it moves the steering servo)')
@@ -271,7 +274,7 @@ def main():
                             # send() would refuse any real correction.
                             link.arm(min(cfg.max_run_s + 2, link.max_run_s),
                                      config={'drive_steering_min_us': STEER_MIN_US,
-                                             'drive_steering_max_us': STEER_MAX_US})
+                                             'drive_steering_max_us': cfg.steer_max_us})
                             session = True
                         link.send(*cmd)
                     elif session:

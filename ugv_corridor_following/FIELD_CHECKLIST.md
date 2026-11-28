@@ -24,12 +24,15 @@ ros2 launch launch/row_follow.launch.py camera_z:=0.185 camera_pitch_deg:=11.5
 **You see** `Device USB type: 3.2`, `RealSense Node Is Up!`, then `offset ... heading ...` lines.
 USB type 2.1: move the camera to a blue port. Battery weak: add `depth:=low`. Want colour: `depth:=colour`.
 
+The driver prints a NOTE if the car's ESP still has V5 (right steering limited to 1900): upload V6
+(`ugv_pose_estimation/ugv/pose_receiver/README.md`, motor battery disconnected).
+
 ## 2. Steering direction (on a box, wheels free, motor battery on)
 
 ```bash
 python3 scripts/row_drive.py --drive --check-steering
 ```
-**You see, and the front wheels do:** `1750 STRAIGHT`, `1500 LEFT`, `1750 STRAIGHT`, `1900 RIGHT`, `1750 STRAIGHT`
+**You see, and the front wheels do:** `1750 STRAIGHT`, `1500 LEFT`, `1750 STRAIGHT`, `2000 RIGHT`, `1750 STRAIGHT`
 (left and right seen from behind). The motors don't run.
 - LEFT and RIGHT swapped: **do not drive.** Repeat with `--steer-direction 1`, and use that on every command.
 - STRAIGHT not straight: repeat with e.g. `--centre 1730`; a larger pulse turns right. Use it on every command.

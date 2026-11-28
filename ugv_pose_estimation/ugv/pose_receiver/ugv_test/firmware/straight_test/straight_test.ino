@@ -29,7 +29,7 @@ void error(uint32_t id,const char *message){
   serialOutput.printf("{\"id\":%lu,\"ok\":false,\"error\":\"%s\"}\n",(unsigned long)id,message);
 }
 void status(uint32_t id){
-  serialOutput.printf("{\"id\":%lu,\"ok\":true,\"firmware\":\"UGV_SERIAL_V5\",\"transport\":\"usb_serial\",\"active\":%s,\"stop_us\":1500,\"centre_us\":1700,\"forward_cap_us\":%lu,\"watchdog_ms\":250,\"max_run_ms\":%lu,\"steering_min_us\":1300,\"steering_max_us\":2000,\"drive_steering_min_us\":1400,\"drive_steering_max_us\":1900,\"steering_hold\":true,\"reason\":\"%s\"",(unsigned long)id,active?"true":"false",(unsigned long)FORWARD_CAP_US,(unsigned long)MAX_RUN_MS,reason);
+  serialOutput.printf("{\"id\":%lu,\"ok\":true,\"firmware\":\"UGV_SERIAL_V6\",\"transport\":\"usb_serial\",\"active\":%s,\"stop_us\":1500,\"centre_us\":1700,\"forward_cap_us\":%lu,\"watchdog_ms\":250,\"max_run_ms\":%lu,\"steering_min_us\":1300,\"steering_max_us\":2000,\"drive_steering_min_us\":%lu,\"drive_steering_max_us\":%lu,\"steering_hold\":true,\"reason\":\"%s\"",(unsigned long)id,active?"true":"false",(unsigned long)FORWARD_CAP_US,(unsigned long)MAX_RUN_MS,(unsigned long)DRIVE_STEER_MIN_US,(unsigned long)DRIVE_STEER_MAX_US,reason);
   printPose();serialOutput.println("}");
 }
 void command(char *line){
@@ -54,7 +54,7 @@ void command(char *line){
   if(!strcmp(words[0],"CMD")&&count==6){
     uint32_t seq,pulse,steer;
     if(!active||strcmp(words[2],session)){error(id,"disarmed_or_wrong_session");return;}
-    if(!number(words[3],0xffffffff,seq)||seq<=sequence||!number(words[4],FORWARD_CAP_US,pulse)||!validThrottlePulse(pulse)||(steeringOnly&&pulse!=1500)||!number(words[5],2000,steer)||steer<1300||(!steeringOnly&&(steer<1400||steer>1900))){stopTest("INVALID_PACKET");error(id,"invalid_command");return;}
+    if(!number(words[3],0xffffffff,seq)||seq<=sequence||!number(words[4],FORWARD_CAP_US,pulse)||!validThrottlePulse(pulse)||(steeringOnly&&pulse!=1500)||!number(words[5],2000,steer)||steer<1300||(!steeringOnly&&!validDriveSteering(steer))){stopTest("INVALID_PACKET");error(id,"invalid_command");return;}
     sequence=seq;commandAt=millis();throttle.writeMicroseconds(pulse);steering.writeMicroseconds(steer);
     serialOutput.printf("{\"id\":%lu,\"ok\":true}\n",(unsigned long)id);return;
   }
@@ -63,7 +63,7 @@ void command(char *line){
 void setup(){
   throttle.attach(D1,1000,2000);steering.attach(D2,1000,2400);neutral();
   setupPose();
-  Serial.begin(921600);Serial.println("UGV_SERIAL_V5 BOOT_DISARMED");
+  Serial.begin(921600);Serial.println("UGV_SERIAL_V6 BOOT_DISARMED");
 }
 void loop(){
   expire();

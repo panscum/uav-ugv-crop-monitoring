@@ -10,7 +10,7 @@ from typing import Optional
 
 CENTRE_US = 1700           # steering the firmware returns to when stopped
 STEER_MIN_US = 1400        # firmware limits while driving
-STEER_MAX_US = 1900
+STEER_MAX_US = 2000        # firmware V6; V5 stops at 1900 (row_drive.py asks the board)
 STOP_US = 1500             # throttle: stop / neutral
 
 
@@ -19,6 +19,7 @@ class Config:
     throttle_us: int = 1560          # forward throttle while driving (firmware V5 allows 1550-1560)
     centre_us: int = 1750            # pulse that drives straight (chosen; about 1728 measured on 29 Nov 2026)
     steer_range_us: int = 250        # full steering = centre +- this, cut off at the firmware limits
+    steer_max_us: int = STEER_MAX_US # what the board on the car allows
     steer_direction: int = -1        # this car: a larger pulse turns RIGHT (gyro, 29 Nov 2026)
     k_offset: float = 0.7            # steering per metre off-centre  (see FIELD_GUIDE.md)
     k_heading: float = 1.5           # steering per radian turned
@@ -147,13 +148,13 @@ class RowDrive:
     def steer_limits(self):
         """(most right, most left) the firmware limits leave: not the same when off the middle."""
         c = self.cfg
-        up, down = (STEER_MAX_US - c.centre_us) / c.steer_range_us, (c.centre_us - STEER_MIN_US) / c.steer_range_us
+        up, down = (c.steer_max_us - c.centre_us) / c.steer_range_us, (c.centre_us - STEER_MIN_US) / c.steer_range_us
         right, left = (up, down) if c.steer_direction < 0 else (down, up)
         return -min(1.0, right), min(1.0, left)
 
     def steer_us(self):
         us = self.cfg.centre_us + self.cfg.steer_direction * self.cfg.steer_range_us * self.steer
-        return int(round(max(STEER_MIN_US, min(STEER_MAX_US, us))))
+        return int(round(max(STEER_MIN_US, min(self.cfg.steer_max_us, us))))
 
     def _steer(self, t):
         """Steering for now: the last estimate, brought up to date with the gyro."""

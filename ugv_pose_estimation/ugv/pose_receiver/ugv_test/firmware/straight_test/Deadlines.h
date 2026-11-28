@@ -11,6 +11,13 @@ const uint32_t MAX_RUN_MS = 300000;
 inline bool validThrottlePulse(uint32_t pulse) {
   return pulse == 1500 || (pulse >= FORWARD_MIN_US && pulse <= FORWARD_CAP_US);
 }
+// V6: steering while driving may go to 2000 us (V5: 1900); checked on the car with
+// steering_pwm.py, the wheels still turn further right up to 2000.
+const uint32_t DRIVE_STEER_MIN_US = 1400;
+const uint32_t DRIVE_STEER_MAX_US = 2000;
+inline bool validDriveSteering(uint32_t pulse) {
+  return pulse >= DRIVE_STEER_MIN_US && pulse <= DRIVE_STEER_MAX_US;
+}
 // Shared by the actual firmware and native fault tests; wrap-safe millis math.
 inline const char *expiredReason(uint32_t now, bool active, uint32_t commandAt,
     uint32_t beganAt, uint32_t duration) {
