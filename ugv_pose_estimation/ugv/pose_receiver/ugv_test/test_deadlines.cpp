@@ -11,6 +11,9 @@ int main() {
   assert(validThrottlePulse(1500));
   for (unsigned p = 1550; p <= 1560; p++) assert(validThrottlePulse(p));
   for (unsigned p : {1000u, 1499u, 1501u, 1520u, 1549u, 1561u, 1600u, 2000u}) assert(!validThrottlePulse(p));
+  // steering while driving
+  for (unsigned p : {1400u, 1750u, 1900u, 2000u}) assert(validDriveSteering(p));
+  for (unsigned p : {0u, 1399u, 2001u, 2400u}) assert(!validDriveSteering(p));
   // the 250 ms command watchdog is unchanged
   assert(!expiredReason(1000, true, 900, 0, MAX_RUN_MS));
   assert(!strcmp(expiredReason(1000, true, 749, 0, MAX_RUN_MS), "COMMAND_WATCHDOG"));

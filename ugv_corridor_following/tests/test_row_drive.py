@@ -98,8 +98,11 @@ def main():
         d = driving(Config(max_offset_m=9))
         d.est = (0.4, off, 0.0, 2)
         us = d.tick(0.46)[1]
-        assert us == (1500 if off > 0 else 1900), (off, us)
+        assert us == (1500 if off > 0 else 2000), (off, us)
         assert d.saturated_since is not None
+    d = driving(Config(max_offset_m=9, steer_max_us=1900))      # older V5 board
+    d.est = (0.4, -3.0, 0.0, 2)
+    assert d.tick(0.46)[1] == 1900
     print('OK: centre to the left gives a smaller pulse (left), to the right a larger one')
 
     # failsafes

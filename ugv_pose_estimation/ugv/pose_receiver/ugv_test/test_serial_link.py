@@ -52,6 +52,20 @@ class SerialTests(unittest.TestCase):
         l=link();l.port=V5Port();l.max_run_s=300.0
         l.arm(62)                                   # without the config: the narrow default window
         with self.assertRaises(ValueError):l.send(1560,1800)
+    def test_v6_wider_steering(self):
+        v6=dict(firmware='UGV_SERIAL_V6',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1560,
+                watchdog_ms=250,max_run_ms=300000,drive_steering_min_us=1400,drive_steering_max_us=2000)
+        self.assertEqual(SerialLink.steer_max_us(v6),2000);self.assertEqual(SerialLink.steer_max_us(dict(v6,firmware='UGV_SERIAL_V5')),1900)
+        class V6Port(Port):
+            def write(self,b):
+                words=b.decode().split()
+                if words[0]=='STATUS':
+                    self.writes.append(b);self.data.extend(json.dumps(dict(v6,id=int(words[1]),ok=True)).encode()+b'\n');return len(b)
+                return Port.write(self,b)
+        l=link();l.port=V6Port();l.max_run_s=300.0
+        l.arm(62,config=dict(drive_steering_min_us=1400,drive_steering_max_us=2000))
+        for steer in (1400,1500,1900,2000):l.send(1560,steer)
+        with self.assertRaises(ValueError):l.send(1560,2001)
     def test_matching_response_id(self):
         l=link();l.port.stale=True;self.assertEqual(l.exchange('STOP')['id'],1)
     def test_command_requires_session_and_limits(self):

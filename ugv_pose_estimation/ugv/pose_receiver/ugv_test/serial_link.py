@@ -38,7 +38,7 @@ class SerialLink:
     def validate_status(status):
         """Check this is the car's ESP with known limits. Returns (forward_cap_us, max_run_s)."""
         required = dict(transport="usb_serial", stop_us=1500, centre_us=1700, watchdog_ms=250)
-        if status.get("firmware") == "UGV_SERIAL_V5":
+        if status.get("firmware") in ("UGV_SERIAL_V5", "UGV_SERIAL_V6"):
             limits = dict(forward_cap_us=1560, max_run_ms=300000)   # heavier car; row following
         elif status.get("firmware") in ("UGV_SERIAL_V1", "UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4"):
             limits = dict(forward_cap_us=1550, max_run_ms=10000)
@@ -47,6 +47,11 @@ class SerialLink:
         if limits is None or any(status.get(k) != v for k, v in dict(required, **limits).items()):
             raise RuntimeError("Wrong USB firmware/limits or wrong serial device; use the ESP, not the IMU")
         return limits["forward_cap_us"], limits["max_run_ms"] / 1000
+
+    @staticmethod
+    def steer_max_us(status):
+        """Highest steering pulse while driving that this firmware allows."""
+        return 2000 if status.get("firmware") == "UGV_SERIAL_V6" else 1900
 
     def exchange(self, verb, *arguments):
         self.request_id += 1
@@ -96,11 +101,11 @@ class SerialLink:
         self.forward_cap_us, self.max_run_s = self.validate_status(status)
         minimum = (config or {}).get("drive_steering_min_us", 1670)
         maximum = (config or {}).get("drive_steering_max_us", 1730)
-        if type(minimum) is not int or type(maximum) is not int or not 1400 <= minimum <= 1700 <= maximum <= 1900:
+        if type(minimum) is not int or type(maximum) is not int or not 1400 <= minimum <= 1700 <= maximum <= self.steer_max_us(status):
             raise ValueError("Invalid drive steering bounds")
         if minimum < 1670 or maximum > 1730:
-            if (status.get("firmware") not in ("UGV_SERIAL_V4", "UGV_SERIAL_V5") or
-                    status.get("drive_steering_min_us") != 1400 or status.get("drive_steering_max_us") != 1900):
+            if (status.get("firmware") not in ("UGV_SERIAL_V4", "UGV_SERIAL_V5", "UGV_SERIAL_V6") or
+                    status.get("drive_steering_min_us") != 1400 or status.get("drive_steering_max_us") != self.steer_max_us(status)):
                 raise RuntimeError("Upload UGV_SERIAL_V4 firmware for wider drive steering")
         self.drive_steering_bounds = minimum, maximum
         row = self.exchange("ARM",int(duration*1000))
@@ -119,7 +124,7 @@ class SerialLink:
     def arm_steering(self):
         status = self.status()
         self.forward_cap_us, self.max_run_s = self.validate_status(status)
-        if (status.get("firmware") not in ("UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4", "UGV_SERIAL_V5") or
+        if (status.get("firmware") not in ("UGV_SERIAL_V2", "UGV_SERIAL_V3", "UGV_SERIAL_V4", "UGV_SERIAL_V5", "UGV_SERIAL_V6") or
                 status.get("steering_hold") is not True or
                 status.get("steering_min_us") != 1300 or status.get("steering_max_us") != 2000):
             raise RuntimeError("Upload UGV_SERIAL_V2 firmware for interactive steering")
