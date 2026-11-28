@@ -29,10 +29,10 @@ USB type 2.1: move the camera to a blue port. Battery weak: add `depth:=low`. Wa
 ```bash
 python3 scripts/row_drive.py --drive --check-steering
 ```
-**You see, and the front wheels do:** `1725 STRAIGHT`, `1550 LEFT`, `1725 STRAIGHT`, `1900 RIGHT`, `1725 STRAIGHT`
+**You see, and the front wheels do:** `1750 STRAIGHT`, `1500 LEFT`, `1750 STRAIGHT`, `1900 RIGHT`, `1750 STRAIGHT`
 (left and right seen from behind). The motors don't run.
 - LEFT and RIGHT swapped: **do not drive.** Repeat with `--steer-direction 1`, and use that on every command.
-- STRAIGHT not straight: repeat with e.g. `--centre 1715`; a larger pulse turns right. Use it on every command.
+- STRAIGHT not straight: repeat with e.g. `--centre 1730`; a larger pulse turns right. Use it on every command.
 
 ## 3. Gyro (robot held still, then turned by hand)
 
@@ -84,7 +84,7 @@ Record every run (third terminal): `bash ~/uav-ugv-crop-monitoring/ugv_stereo/sc
 
 | Problem | Command |
 |---|---|
-| weaves | `ros2 param set /row_drive k_heading 1.2` and `ros2 param set /row_drive k_offset 0.5` |
+| weaves | restart with `--steer-range 175`, or `ros2 param set /row_drive k_heading 1.2` and `ros2 param set /row_drive k_offset 0.5` |
 | too slow to correct | `ros2 param set /row_drive k_offset 0.9` |
 | low ridges not seen | `ros2 param set /corridor_follower wall_min_height 0.04` |
 | bumps taken for ridges | `ros2 param set /corridor_follower wall_min_height 0.08` |

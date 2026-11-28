@@ -135,8 +135,9 @@ class Keyboard:
 
 def check_steering(link, cfg):
     """Steering-only session (the firmware locks throttle at 1500): centre, LEFT, centre, RIGHT."""
-    left = cfg.centre_us + cfg.steer_direction * cfg.steer_range_us
-    right = cfg.centre_us - cfg.steer_direction * cfg.steer_range_us
+    def pulse(sign):
+        return max(STEER_MIN_US, min(STEER_MAX_US, cfg.centre_us + sign * cfg.steer_direction * cfg.steer_range_us))
+    left, right = pulse(1), pulse(-1)
     steps = [(cfg.centre_us, 1.5, 'STRAIGHT'), (left, 3.0, 'LEFT'), (cfg.centre_us, 1.5, 'STRAIGHT'),
              (right, 3.0, 'RIGHT'), (cfg.centre_us, 1.5, 'STRAIGHT')]
     link.arm_steering()
@@ -162,7 +163,7 @@ def main():
     ap.add_argument('--throttle', type=int, default=1560, help='forward throttle in us while driving (1550-1560)')
     c = Config()
     ap.add_argument('--centre', type=int, default=c.centre_us, help='steering pulse that drives straight')
-    ap.add_argument('--steer-range', type=int, default=c.steer_range_us, help='full steering = centre +- this many us')
+    ap.add_argument('--steer-range', type=int, default=c.steer_range_us, help='full steering = centre +- this many us (cut off at 1400 and 1900)')
     ap.add_argument('--steer-direction', type=int, choices=(1, -1), default=c.steer_direction,
                     help='+1 if a larger pulse turns left, -1 if right (this car); see --check-steering')
     ap.add_argument('--k-offset', type=float, default=c.k_offset, help='steering per metre off-centre')
@@ -179,8 +180,8 @@ def main():
     a = ap.parse_args()
     if not 1550 <= a.throttle <= 1560:
         raise SystemExit('--throttle must be 1550-1560 (the firmware refuses anything else)')
-    if a.steer_range <= 0 or a.centre - a.steer_range < STEER_MIN_US or a.centre + a.steer_range > STEER_MAX_US:
-        raise SystemExit(f'--centre +- --steer-range must stay within {STEER_MIN_US}-{STEER_MAX_US} us')
+    if not (STEER_MIN_US + 100 <= a.centre <= STEER_MAX_US - 100) or not 50 <= a.steer_range <= 350:
+        raise SystemExit(f'--centre must be {STEER_MIN_US + 100}-{STEER_MAX_US - 100} and --steer-range 50-350 us')
     if a.rate < 8:
         raise SystemExit('--rate below 8 Hz would trip the ESP 250 ms watchdog')
     if min(a.lost, a.stale, a.one_side, a.max_run, a.saturation) <= 0 or a.max_run > 120:
