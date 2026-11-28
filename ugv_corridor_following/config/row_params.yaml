@@ -8,8 +8,8 @@
     max_points: 12000            # random subsample of the cloud per frame (speed)
 
     # --- camera mounting (overridden by the launch file) ---
-    camera_height: 0.45          # m, camera above the furrow floor
-    camera_pitch_deg: 25.0       # degrees tilted down
+    camera_height: 0.185         # m, camera above the furrow floor
+    camera_pitch_deg: 11.5       # degrees tilted down
 
     # --- the raised sides ---
     wall_min_height: 0.06        # m above the furrow floor; lower than this counts as floor
@@ -21,10 +21,11 @@
     wall_min_inliers: 40
     wall_min_extent: 0.5         # m of side that must be visible along the row
 
-    # --- steering: angular = k_offset * offset + k_heading * heading ---
-    k_offset: 1.0                # rad/s per metre off-centre
-    k_heading: 1.5               # rad/s per radian turned
-    max_angular: 1.0             # rad/s; row_drive.py --max-angular must match
+    # --- steering shown on /corridor/steering and the debug view. row_drive.py computes its own
+    # (same form, plus the gyro): tune THAT with  ros2 param set /row_drive k_offset 0.5
+    k_offset: 0.7
+    k_heading: 1.5
+    max_angular: 1.0
     smoothing: 0.5               # weight of the newest frame (1 = no smoothing)
 
     # --- driving is done by row_drive.py, not by the follower's own /corridor/cmd_vel ---

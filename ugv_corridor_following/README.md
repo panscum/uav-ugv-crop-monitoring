@@ -13,7 +13,7 @@ ugv_stereo ─▶ /points2 ─▶ corridor_follower.py ─▶ /corridor/steering
 
 **Taking it to the field to follow crop rows: see [FIELD_CHECKLIST.md](FIELD_CHECKLIST.md) (every command and what you should see) and [FIELD_GUIDE.md](FIELD_GUIDE.md)** (what to
 switch on, the commands, how it drives the car, and the failsafes). In short:
-`ros2 launch launch/row_follow.launch.py camera_z:=... camera_pitch_deg:=...` (camera + row
+`ros2 launch launch/row_follow.launch.py camera_z:=... camera_pitch_deg:=...` (15 Hz depth + row
 follower with `config/row_params.yaml`) and `python3 scripts/row_drive.py --drive` (drives the
 car through the ESP8266; `g` = go, any key = stop).
 

@@ -47,6 +47,8 @@ class Params:
     wall_min_extent: float = 0.8     # m of wall seen along the corridor, for a reliable angle
     wall_max_angle_deg: float = 40.0
     ransac_iterations: int = 150
+    wall_min_distance: float = 0.05  # m; a line closer than this to the robot has no clear side
+    max_wall_mismatch_deg: float = 20.0  # the two sides must run in about the same direction
 
 
 @dataclass
@@ -139,7 +141,10 @@ def ground_frame(up):
 
 
 def fit_wall(f, l, prm, rng):
-    """RANSAC line left = slope * forward + intercept. Returns (Wall, inlier mask) or None."""
+    """RANSAC line left = slope * forward + intercept.
+
+    Returns (Wall or None, inlier mask), or None if there is no line at all. Wall is None
+    when the best line isn't usable (too short); its points can then be set aside."""
     n = len(f)
     if n < prm.wall_min_inliers:
         return None
@@ -163,8 +168,31 @@ def fit_wall(f, l, prm, rng):
     slope, intercept = np.polyfit(f[best_mask], l[best_mask], 1)
     extent = float(f[best_mask].max() - f[best_mask].min())
     if extent < prm.wall_min_extent or abs(slope) > max_slope:
-        return None
+        return None, best_mask
     return Wall(float(slope), float(intercept), best_count, extent), best_mask
+
+
+def find_walls(f, l, prm, rng, max_lines=4):
+    """The left and right walls among the points. Returns [(side, Wall, point indices)].
+
+    Lines are found among ALL the points and given a side by where they pass the ROBOT
+    (the sign of the intercept), not by which side their points are on: when the robot is
+    turned, the left wall ahead crosses to the right of its centre line, and splitting the
+    points by side first used to turn it into a "right" wall and flip the steering."""
+    left = np.arange(len(f))
+    found = {}
+    for _ in range(max_lines):
+        res = fit_wall(f[left], l[left], prm, rng) if len(left) else None
+        if res is None:
+            break
+        wall, mask = res
+        if wall is not None and wall.distance >= prm.wall_min_distance:
+            side = 'left' if wall.intercept > 0 else 'right'
+            found.setdefault(side, (wall, left[mask]))      # the best-supported line of that side
+        left = left[~mask]
+        if len(found) == 2:
+            break
+    return [(side, *found[side]) for side in found]
 
 
 def estimate(points, prm=Params(), last_width=None, rng=None):
@@ -195,17 +223,16 @@ def estimate(points, prm=Params(), last_width=None, rng=None):
     in_band = ((h > prm.wall_min_height) & (h < prm.wall_max_height)
                & (f > prm.wall_min_forward) & (f < prm.wall_max_forward)
                & (np.abs(l) > prm.wall_min_lateral) & (np.abs(l) < prm.wall_max_lateral))
-    for side, sign, label in (('left', 1, 2), ('right', -1, 3)):
-        idx = np.flatnonzero(in_band & (np.sign(l) == sign))
-        res = fit_wall(f[idx], l[idx], prm, rng) if len(idx) else None
-        if res is not None:
-            wall, mask = res
-            setattr(est, side, wall)
-            cls[idx[mask]] = label
+    idx = np.flatnonzero(in_band)
+    for side, wall, members in find_walls(f[idx], l[idx], prm, rng):
+        setattr(est, side, wall)
+        cls[idx[members]] = 2 if side == 'left' else 3
     est.point_class = cls
 
     L, R = est.left, est.right
-    if L and R:
+    if L and R and abs(np.degrees(L.angle - R.angle)) > prm.max_wall_mismatch_deg:
+        est.note = f'sides point different ways ({np.degrees(L.angle - R.angle):+.0f} deg apart)'
+    elif L and R:
         est.width = L.distance + R.distance
         est.offset = (L.intercept + R.intercept) / 2           # centre line at forward = 0
         w = np.array([L.inliers, R.inliers], float)

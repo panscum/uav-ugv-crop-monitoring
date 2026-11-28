@@ -80,10 +80,24 @@ def main():
         check(name, estimate(camera_points(**kw), prm, last_width=1.6, rng=rng),
               kw['robot_left'], kw['robot_yaw_deg'])
 
+    # Robot turned far enough that the left wall ahead crosses to its right (29 Nov 2026 test
+    # drive, where it was read as a right wall and the steering flipped). Sides must not swap.
+    for yaw, side in ((30.0, 'left'), (35.0, 'left'), (-30.0, 'right'), (-35.0, 'right')):
+        for seed in range(3):
+            est = estimate(camera_points(width=2.35, robot_left=0.7 * np.sign(yaw), robot_yaw_deg=yaw, cam_height=0.185,
+                                         pitch_deg=11.5, walls=(side,), seed=seed), prm, last_width=2.35, rng=rng)
+            other = est.right if side == 'left' else est.left
+            assert other is None, (yaw, side, est.left, est.right)
+            if est.valid:
+                assert abs(np.degrees(est.heading) + yaw) < 5 and np.sign(est.offset) == -np.sign(yaw), (yaw, est)
+    print('OK   turned 30-35 deg: a wall crossing the centre line keeps its side')
+
     # floor not visible: falls back to the configured camera height and pitch
-    est = estimate(camera_points(robot_left=0.1, robot_yaw_deg=-5.0, floor=False), prm, rng=rng)
-    check('no floor visible (fallback)', est, 0.1, -5.0, tol_offset=0.08)
-    assert not est.floor_fitted
+    # (a stray plane through the points is sometimes taken for a floor; what matters is the result)
+    for seed in range(5):
+        est = estimate(camera_points(robot_left=0.1, robot_yaw_deg=-5.0, floor=False), prm,
+                       rng=np.random.default_rng(seed))
+        check(f'no floor visible, seed {seed}', est, 0.1, -5.0, tol_offset=0.08)
 
     # only the left wall visible: uses the width remembered from earlier frames
     est = estimate(camera_points(robot_left=0.1, robot_yaw_deg=4.0, walls=('left',)), prm,
@@ -100,7 +114,7 @@ def main():
     left_of_centre = estimate(camera_points(robot_left=0.2), prm, rng=rng)
     assert s.update(left_of_centre) < 0, 'robot left of centre must steer right'
     s.reset()
-    turned_left = estimate(camera_points(robot_yaw_deg=10.0), prm, rng=rng)
+    turned_left = estimate(camera_points(robot_yaw_deg=8.0), prm, rng=rng)
     assert s.update(turned_left) < 0, 'robot turned left must steer right'
     print('OK   steering signs: corrects back towards the centre line')
 

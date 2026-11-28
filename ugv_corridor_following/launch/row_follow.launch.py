@@ -1,10 +1,9 @@
 """Everything for crop-row following except the driving: camera, depth, row follower, remote view.
 
-  ros2 launch launch/row_follow.launch.py camera_z:=0.45 camera_pitch_deg:=25
+  ros2 launch launch/row_follow.launch.py camera_z:=0.185 camera_pitch_deg:=11.5
 
 Starts:
-  - ugv_stereo's launch/stereo.launch.py: the RealSense D435i (low power by default, for the
-    power bank), the camera position on the robot, remote view and the Foxglove bridge
+  - ugv_stereo's launch/stereo.launch.py: the RealSense D435i (15 Hz depth, no colour), the camera position on the robot, remote view and the Foxglove bridge
   - corridor_follower.py with config/row_params.yaml, told the same camera height and tilt
 
 The car is driven separately by scripts/row_drive.py in its own terminal (its keyboard is the
@@ -18,24 +17,29 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+CONFIGS = os.path.join(HERE, '..', 'ugv_stereo', 'config')
 STEREO = os.path.join(HERE, '..', 'ugv_stereo', 'launch', 'stereo.launch.py')
 
 
 def generate_launch_description():
     arg = LaunchConfiguration
     args = [
-        DeclareLaunchArgument('camera_z', default_value='0.45', description='m, camera lens above the furrow floor'),
-        DeclareLaunchArgument('camera_pitch_deg', default_value='25.0', description='degrees the camera tilts down'),
+        DeclareLaunchArgument('camera_z', default_value='0.185', description='m, camera lens above the furrow floor'),
+        DeclareLaunchArgument('camera_pitch_deg', default_value='11.5', description='degrees the camera tilts down'),
         DeclareLaunchArgument('camera_x', default_value='0.20', description='m, camera ahead of the robot centre'),
         DeclareLaunchArgument('camera_y', default_value='0.0', description='m, camera left of the centre line'),
-        DeclareLaunchArgument('low_power', default_value='true', description='RealSense at 6 Hz without colour'),
+        DeclareLaunchArgument('depth', default_value='row', description='row = 15 Hz depth, no colour; '
+                              'low = 6 Hz, no colour (least power); colour = 15 Hz with colour'),
         DeclareLaunchArgument('foxglove', default_value='true'),
         DeclareLaunchArgument('remote_view', default_value='true'),
         DeclareLaunchArgument('row_params', default_value=os.path.join(HERE, 'config', 'row_params.yaml')),
     ]
+    rs_params = PythonExpression([
+        "'", os.path.join(CONFIGS, ''), "' + {'row': 'realsense_row.yaml', 'low': 'realsense_low_power.yaml', "
+        "'colour': 'realsense.yaml'}['", arg('depth'), "']"])
     stereo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(STEREO),
-        launch_arguments={'camera': 'realsense', 'low_power': arg('low_power'), 'camera_z': arg('camera_z'),
+        launch_arguments={'camera': 'realsense', 'realsense_params': rs_params, 'camera_z': arg('camera_z'),
                           'camera_pitch_deg': arg('camera_pitch_deg'), 'camera_x': arg('camera_x'),
                           'camera_y': arg('camera_y'), 'foxglove': arg('foxglove'),
                           'remote_view': arg('remote_view')}.items())

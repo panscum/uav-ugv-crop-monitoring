@@ -26,6 +26,9 @@ else
           /stereo_sync/left/camera_info /stereo_sync/right/camera_info /tf_static)
 fi
 if has /imu; then topics+=(/imu); fi
+# row following: what the follower saw and what the driver did
+for t in /corridor/state /corridor/debug_image /row_drive/status; do has "$t" && topics+=("$t"); done
+true
 echo "Recording to $out"
 echo "Topics: ${topics[*]} $*"
 df -h ~ | tail -1 | awk '{print "Free disk space: " $4}'
