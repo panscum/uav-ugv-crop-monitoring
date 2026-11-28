@@ -17,12 +17,12 @@ STOP_US = 1500             # throttle: stop / neutral
 @dataclass
 class Config:
     throttle_us: int = 1560          # forward throttle while driving (firmware V5 allows 1550-1560)
-    centre_us: int = 1725            # pulse that drives straight (measured about 1728 on 29 Nov 2026)
-    steer_range_us: int = 175        # full steering = centre +- this
+    centre_us: int = 1750            # pulse that drives straight (chosen; about 1728 measured on 29 Nov 2026)
+    steer_range_us: int = 250        # full steering = centre +- this, cut off at the firmware limits
     steer_direction: int = -1        # this car: a larger pulse turns RIGHT (gyro, 29 Nov 2026)
     k_offset: float = 0.7            # steering per metre off-centre  (see FIELD_GUIDE.md)
     k_heading: float = 1.5           # steering per radian turned
-    yaw_gain: float = 0.6            # rad/s at full steering, about, at the tested speed
+    yaw_gain: float = 0.0034         # rad/s per us of steering, about, at the tested speed
     steer_delay_s: float = 0.45      # pulse to turn, measured
     estimate_age_s: float = 0.15     # how old the camera estimate is when it arrives, measured
     max_run_s: float = 10.0          # stop after this long, whatever happens
@@ -144,6 +144,13 @@ class RowDrive:
         self.reason = reason
 
     # ---------------------------------------------------------------- output
+    def steer_limits(self):
+        """(most right, most left) the firmware limits leave: not the same when off the middle."""
+        c = self.cfg
+        up, down = (STEER_MAX_US - c.centre_us) / c.steer_range_us, (c.centre_us - STEER_MIN_US) / c.steer_range_us
+        right, left = (up, down) if c.steer_direction < 0 else (down, up)
+        return -min(1.0, right), min(1.0, left)
+
     def steer_us(self):
         us = self.cfg.centre_us + self.cfg.steer_direction * self.cfg.steer_range_us * self.steer
         return int(round(max(STEER_MIN_US, min(STEER_MAX_US, us))))
@@ -156,9 +163,10 @@ class RowDrive:
         heading_now = heading - turned                # turning left makes the row run further right
         offset_now = offset + 0.8 * math.sin(heading - turned / 2) * min(t - tc, 0.5)
         if self.gyro_ok(t) and t - self.started_t > 1.0:
-            want = self.yaw_rate / c.yaw_gain - self.sent_at(t - c.steer_delay_s)
+            want = self.yaw_rate / (c.yaw_gain * c.steer_range_us) - self.sent_at(t - c.steer_delay_s)
             self.trim += 0.025 * (max(-0.25, min(0.25, want)) - self.trim)   # ~2 s at 20 Hz
-        return max(-1.0, min(1.0, c.k_offset * offset_now + c.k_heading * heading_now - self.trim))
+        low, high = self.steer_limits()
+        return max(low, min(high, c.k_offset * offset_now + c.k_heading * heading_now - self.trim))
 
     def tick(self, t):
         """Called at the command rate. Returns (throttle_us, steer_us) while driving, else None.
@@ -193,7 +201,8 @@ class RowDrive:
                 return halt('the gyro shows it turning AGAINST the steering (steering reversed or jammed?)')
         else:
             self.wrong_since = None
-        if abs(self.steer) >= 0.99:
+        low, high = self.steer_limits()
+        if self.steer <= low + 0.01 or self.steer >= high - 0.01:
             self.saturated_since = t if self.saturated_since is None else self.saturated_since
             if t - self.saturated_since > c.saturation_s:
                 return halt(f'steering at full lock for {c.saturation_s:g} s')

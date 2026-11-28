@@ -12,7 +12,8 @@ RealSense D435i ─▶ /points2 ─▶ corridor_follower.py ─▶ /corridor/sta
 
 - **Throttle** is one fixed pulse (1550-1560 µs; 1500 = neutral). There is no speed sensor: 1560 gave very roughly 1.2 m/s indoors.
 - **Steering** = `k_offset x offset + k_heading x heading - trim` (0.7 and 1.5), as a fraction of full steering;
-  pulse = `1725 - 175 x steering` (a **larger pulse turns this car right**).
+  pulse = `1750 - 250 x steering` (a **larger pulse turns this car right**), cut off at the firmware's
+  1400-1900 µs: 250 µs to the left, only 150 µs to the right.
   - The camera estimate is about 0.15 s old when it arrives, so the gyro brings it up to date first.
   - `trim` is learned from the gyro while driving: what it takes to go straight.
 - The ESP's firmware (UGV_SERIAL_V5) allows 1550-1560 µs, steering 1400-1900 µs, sessions up to 5 minutes,
@@ -22,6 +23,8 @@ Measured in the 29 Nov 2026 recording: steering response -0.19 deg/s per µs at 
 command, straight at about 1728 µs. With the original gains (1.0, 1.5) and that delay, even correct steering
 would have swung out of control; the current gains came from a simulation over 0.5-1.5 m/s, 0.35-0.55 s delay
 and +-30 µs of trim error (`tests/test_row_drive.py`).
+The centre (1750) was chosen by hand: that recording suggests about 1728, and the learned trim covers the
+difference. `--steer-range` 250 gave the best accuracy in simulation; above 300 it overshoots at 1.2 m/s and more.
 
 ## The first drives (29 Nov 2026), and what changed
 
