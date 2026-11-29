@@ -45,6 +45,8 @@ class FusionParams:
     height_soft: float = 0.025       # m
     min_contrast: float = 0.22       # bed minus furrow, on the weaker side (0..1)
     min_rows: float = 0.45           # share of the distance ahead that must support it
+    allow_height_only: bool = False  # height alone finds 'furrows' in any clutter (seen in the lab)
+    colour_contrast: float = 0.10    # colour must show at least this on both sides
     agree_m: float = 0.14            # colour and height may differ by this much
     agree_deg: float = 10.0
     # something standing in the way
@@ -318,12 +320,18 @@ def find_furrow(pts, green, has_colour, up_gravity, prm, rng, last_ground=None, 
     if use is None:
         if clear(c, 0.08):
             use, source = c, 'colour'
-        elif clear(e, 0.12):
+        elif prm.allow_height_only and clear(e, 0.12):
             use, source = e, 'height'
     if use is None:
         best = max([d for d in (c, e) if d], key=lambda d: d['contrast'], default=None)
         r.note = ('no furrow: nothing separates furrow from beds' if best is None
                   else f'no clear furrow (contrast {best["contrast"]:.2f}, support {100 * best["rows"]:.0f}%)')
+        return r
+    if source != 'height' and (c is None or c['contrast'] < prm.colour_contrast):
+        r.note = 'colour does not show beds on both sides'
+        return r
+    if abs(np.degrees(use['heading'])) > prm.max_heading_deg - 1.0 or abs(use['offset']) > prm.max_offset - 0.03:
+        r.note = f'best match is at the edge of the search ({np.degrees(use["heading"]):+.0f} deg, {use["offset"]:+.2f} m)'
         return r
     r.valid, r.source = True, source
     r.offset, r.heading, r.width, r.contrast = use['offset'], use['heading'], use['width'], use['contrast']
