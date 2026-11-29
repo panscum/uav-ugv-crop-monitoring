@@ -16,7 +16,7 @@ STOP_US = 1500             # throttle: stop / neutral
 
 @dataclass
 class Config:
-    throttle_us: int = 1560          # forward throttle while driving (firmware V5 allows 1550-1560)
+    throttle_us: int = 1560          # forward throttle while driving (firmware V7 allows 1550-1600)
     centre_us: int = 1750            # pulse that drives straight (chosen; about 1728 measured on 29 Nov 2026)
     steer_range_us: int = 250        # full steering = centre +- this, cut off at the firmware limits
     steer_max_us: int = STEER_MAX_US # what the board on the car allows

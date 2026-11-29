@@ -66,6 +66,15 @@ class SerialTests(unittest.TestCase):
         l.arm(62,config=dict(drive_steering_min_us=1400,drive_steering_max_us=2000))
         for steer in (1400,1500,1900,2000):l.send(1560,steer)
         with self.assertRaises(ValueError):l.send(1560,2001)
+    def test_v7_throttle_cap(self):
+        v7=dict(firmware='UGV_SERIAL_V7',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1600,watchdog_ms=250,max_run_ms=300000)
+        self.assertEqual(SerialLink.validate_status(v7),(1600,300.0));self.assertEqual(SerialLink.steer_max_us(v7),2000)
+        with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v7,forward_cap_us=1700))
+        with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v7,firmware='UGV_SERIAL_V6'))
+        l=link();l.session='a'*32;l.forward_cap_us=1600
+        for t in (1550,1580,1600):l.send(t,1700)
+        for t in (1601,1540,1700):
+            with self.assertRaises(ValueError):l.send(t,1700)
     def test_matching_response_id(self):
         l=link();l.port.stale=True;self.assertEqual(l.exchange('STOP')['id'],1)
     def test_command_requires_session_and_limits(self):

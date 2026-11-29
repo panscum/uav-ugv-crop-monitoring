@@ -186,7 +186,7 @@ Validation checks exact size, header, XOR, finite float values and nonnegative s
 
 ## Motion limits retained in firmware
 
-Firmware **UGV_SERIAL_V6** (current): driving steering is **1400–2000 us** (V5: 1900), centre **1700 us**. Neutral steering-only sessions permit **1300–2000 us** and enforce throttle **1500 us**. Forward throttle is **1550–1560 us** (V4: 1550 only; raised for the heavier car). Driving has a maximum **five-minute** session (V4: ten seconds, too short for row following) and a 250 ms command watchdog. `serial_link.py` accepts V4, V5 and V6 boards and uses the limits the board reports. STATUS does not refresh that watchdog. Session tokens, increasing command sequence numbers and STOP handling remain.
+Firmware **UGV_SERIAL_V7** (current): driving steering is **1400–2000 us** (V5: 1900), centre **1700 us**. Neutral steering-only sessions permit **1300–2000 us** and enforce throttle **1500 us**. Forward throttle is **1550–1600 us** (V6: 1560; V4: 1550 only). Driving has a maximum **five-minute** session (V4: ten seconds, too short for row following) and a 250 ms command watchdog. `serial_link.py` accepts V4 to V7 boards and uses the limits the board reports. STATUS does not refresh that watchdog. Session tokens, increasing command sequence numbers and STOP handling remain.
 
 ESP-NOW data is telemetry only: it cannot arm, steer or refresh the watchdog, and is not used to change the PID heading reference. The receiver performs no authenticated sender filtering or localization trust assessment. Software STOP is not a physical power cutoff; neutral can coast.
 
