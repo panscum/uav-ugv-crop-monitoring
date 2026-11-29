@@ -1,5 +1,7 @@
 # Crop-row following: checklist
 
+**A straw furrow between green beds needs the other follower: see [FIELD_STRAW.md](FIELD_STRAW.md).**
+
 Do the parts in order and **don't skip to driving**. If something doesn't match "You see", stop there.
 Why things are the way they are: [FIELD_GUIDE.md](FIELD_GUIDE.md).
 

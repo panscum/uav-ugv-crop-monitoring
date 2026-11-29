@@ -1,0 +1,21 @@
+# Intel RealSense D435i for the straw-furrow follower (row_follow.launch.py follower:=field): depth and colour at
+# 15 fps and the IMU. The follower makes its own points, so the driver's point cloud is off (/remote/points stays empty).
+/camera/camera:
+  ros__parameters:
+    enable_depth: true
+    depth_module.depth_profile: 848,480,15   # 848x480 is the D435's best depth resolution
+    enable_color: true
+    rgb_camera.color_profile: 640,480,15     # for the coloured point cloud and remote view
+    rgb_camera.auto_exposure_priority: false # keep 15 fps in dim light
+    enable_infra1: false                     # the raw infrared images aren't needed
+    enable_infra2: false
+    decimation_filter.enable: true           # halve the resolution: 424x240 cloud, ~100k points
+    decimation_filter.filter_magnitude: 2    # (full size is 4.4 MB per cloud, too much for Python nodes)
+    pointcloud.enable: false   
+    pointcloud.stream_filter: 0
+    pointcloud.allow_no_texture_points: true # keep points outside the narrower colour view (the edges)
+    pointcloud.ordered_pc: false             # only points with a depth (no placeholders)
+    enable_gyro: true                        # built-in IMU, published on /camera/camera/imu
+    enable_accel: true
+    unite_imu_method: 2                      # 2 = gyro and accel combined (linear interpolation)
+    publish_tf: true                         # camera_link -> camera_depth_optical_frame etc.
