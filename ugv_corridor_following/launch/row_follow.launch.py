@@ -12,6 +12,7 @@ stop control). See FIELD_GUIDE.md. Run from the ugv_corridor_following folder.
 import os
 
 from launch import LaunchDescription
+from launch.conditions import IfCondition, UnlessCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
@@ -30,13 +31,18 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_y', default_value='0.0', description='m, camera left of the centre line'),
         DeclareLaunchArgument('depth', default_value='row', description='row = 15 Hz depth, no colour; '
                               'low = 6 Hz, no colour (least power); colour = 15 Hz with colour'),
+        DeclareLaunchArgument('follower', default_value='walls', description='walls = raised sides (corridor_follower.py); '
+                              'field = straw furrow between green beds, depth + colour (row_fusion.py)'),
+        DeclareLaunchArgument('field_params', default_value=os.path.join(HERE, 'config', 'field_params.yaml')),
         DeclareLaunchArgument('foxglove', default_value='true'),
         DeclareLaunchArgument('remote_view', default_value='true'),
         DeclareLaunchArgument('row_params', default_value=os.path.join(HERE, 'config', 'row_params.yaml')),
     ]
     rs_params = PythonExpression([
         "'", os.path.join(CONFIGS, ''), "' + {'row': 'realsense_row.yaml', 'low': 'realsense_low_power.yaml', "
-        "'colour': 'realsense.yaml'}['", arg('depth'), "']"])
+        "'colour': 'realsense.yaml', 'field': 'realsense_field.yaml'}['",
+        PythonExpression(["'field' if '", arg('follower'), "' == 'field' else '", arg('depth'), "'"]), "']"])
+    is_field = PythonExpression(["'", arg('follower'), "' == 'field'"])
     stereo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(STEREO),
         launch_arguments={'camera': 'realsense', 'realsense_params': rs_params, 'camera_z': arg('camera_z'),
@@ -53,5 +59,10 @@ def generate_launch_description():
         # over all eight cores and spins while waiting (measured: 545% CPU, big cores 91% busy,
         # enough to brown out the Pi on a power bank) for no gain in speed.
         additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'},
-        name='corridor_follower', output='screen')
-    return LaunchDescription(args + [stereo, follower])
+        name='corridor_follower', output='screen', condition=UnlessCondition(is_field))
+    field = ExecuteProcess(
+        cmd=['python3', os.path.join(HERE, 'scripts', 'row_fusion.py'), '--ros-args', '--params-file', arg('field_params'),
+             '-p', ['camera_height:=', PythonExpression(['float(', arg('camera_z'), ')'])]],
+        additional_env={'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'},
+        name='row_fusion', output='screen', condition=IfCondition(is_field))
+    return LaunchDescription(args + [stereo, follower, field])

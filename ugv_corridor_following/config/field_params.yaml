@@ -1,0 +1,14 @@
+# row_fusion.py settings: furrow with straw between green beds (launch: follower:=field).
+/row_fusion:
+  ros__parameters:
+    camera_height: 0.17          # m; the launch file sets it from camera_z
+    camera_yaw_deg: 0.0          # if the camera points left (+) of straight ahead
+    camera_left: 0.0             # m, camera left (+) of the robot's centre line
+    near: 0.35                   # m ahead where it looks
+    far: 2.2
+    width_min: 0.22              # m, furrow width it accepts
+    width_max: 0.60
+    width_expected: 0.0          # m; set this once the furrow has been measured (0 = unknown)
+    green_split: 0.09            # greenness between straw (0.0) and crop (0.2)
+    min_contrast: 0.22           # how much clearer the beds must be, on the weaker side
+    smoothing: 0.4

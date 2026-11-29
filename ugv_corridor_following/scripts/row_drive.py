@@ -51,6 +51,16 @@ sys.path.insert(0, os.path.join(HERE, '..', '..', 'ugv_pose_estimation', 'ugv', 
 ESP_PORT = '/dev/serial/by-id/usb-1a86_USB2.0-Serial-if00-port0'
 
 
+# --profile: settings that go together. Anything given on the command line still wins.
+PROFILES = {
+    'corridor': {},
+    # straw furrow about as wide as the robot: straight is ~1770 (measured 29 Nov 2026), firmer gains,
+    # tight stops. Gains from simulation with 3 cm / 2 deg noisy estimates, lost frames and bumps.
+    'field': dict(centre=1770, k_offset=1.0, k_heading=2.5, max_offset=0.25, max_heading=18.0, one_side=1.0, max_run=3.0),
+}
+PROFILE_CONFIG = {'corridor': {}, 'field': dict(jump_offset_m=0.15)}
+
+
 class Bridge(Node):
     """ROS side: receives the follower's state and the remote stop; publishes a status line."""
 
@@ -177,6 +187,10 @@ def main():
     ap.add_argument('--saturation', type=float, default=c.saturation_s, help='stop if at full lock this long')
     ap.add_argument('--no-gyro', action='store_true', help='drive without the gyro (removes the wrong-way stop)')
     ap.add_argument('--rate', type=float, default=20.0, help='commands per second (the ESP watchdog is 250 ms)')
+    ap.add_argument('--profile', choices=sorted(PROFILES), default='corridor',
+                    help='corridor (walls) or field (straw furrow: tight limits, 3 s runs)')
+    profile = ap.parse_known_args()[0].profile
+    ap.set_defaults(**PROFILES[profile])
     a = ap.parse_args()
     if not 1550 <= a.throttle <= 1560:
         raise SystemExit('--throttle must be 1550-1560 (the firmware refuses anything else)')
@@ -189,7 +203,7 @@ def main():
     cfg = Config(throttle_us=a.throttle, centre_us=a.centre, steer_range_us=a.steer_range,
                  steer_direction=a.steer_direction, k_offset=a.k_offset, k_heading=a.k_heading, max_run_s=a.max_run,
                  stale_s=a.stale, lost_s=a.lost, one_side_s=a.one_side, max_heading_deg=a.max_heading,
-                 max_offset_m=a.max_offset, saturation_s=a.saturation, require_gyro=not a.no_gyro)
+                 max_offset_m=a.max_offset, saturation_s=a.saturation, require_gyro=not a.no_gyro, **PROFILE_CONFIG[profile])
 
     # closing the terminal or losing SSH (SIGHUP), and kill (SIGTERM), end cleanly with a STOP
     def _exit(signum, _frame):
@@ -238,7 +252,7 @@ def main():
     session = False                              # an ARMed session is open on the ESP
     last_print, last_reason = 0.0, None
     mode = 'DRIVE' if link else 'DRY RUN (nothing is sent; use --drive)'
-    print(f'{mode}. Throttle {a.throttle} us, steering {a.centre} +- {a.steer_range} us '
+    print(f'Profile {profile}. {mode}. Throttle {a.throttle} us, steering {a.centre} +- {a.steer_range} us '
           f'(direction {a.steer_direction:+d}).\nKeys: g = go, any other key = STOP, q = quit.\n', flush=True)
     try:
         with Keyboard() as kb:
