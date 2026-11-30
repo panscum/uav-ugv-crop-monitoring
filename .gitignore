@@ -17,3 +17,7 @@ calib_images/
 build/
 .DS_Store
 Thumbs.db
+
+# Map packages (built from recordings)
+maps/
+map_package/

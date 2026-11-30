@@ -151,6 +151,13 @@ python3 ugv_localizer.py --plate-length 0.438 --plate-width 0.204 --plate-height
 calibrated. In tmux, Ctrl+B then D leaves it running if the Wi-Fi drops; `tmux attach -t ugv`
 brings it back. Stop with Ctrl+C on both machines so videos and logs are closed properly.
 
+**For the two-phase mission** ([`../MISSION.md`](../MISSION.md)) add **`--origin ekf`** to
+2b in both phases. In phase 1 the same command records the survey: keep the raw video (no
+`--no-raw` / `--no-record`), because the field map is built afterwards from that recording
+(raw video + the drone pose logged for every frame in `detections.jsonl`) by
+[`uav_field_mapping/scripts/build_map.py`](../uav_field_mapping/). Don't reboot the flight
+controller between the phases: the EKF origin is set once per boot.
+
 **What to expect:** the XU4 dashboard shows **UGV FOUND**, **SERIAL connected** and a rising
 packet count; the car monitor shows **FRESH**, a rising accepted count and the same x/y.
 
@@ -196,7 +203,7 @@ videos take roughly 5–8 GB per hour; recording stops by itself below 500 MB fr
 | `--no-fc` + `--fixed-height` | off | indoor mode: fixed camera pointing down at this height |
 | `--fixed-yaw` | `0` | with `--no-fc`: direction the top of the image faces, degrees |
 | `--height-source` | `auto` | `auto` = rangefinder, then FC/GPS height, then plate size; or force `rangefinder` / `local` / `plate` / `fixed` |
-| `--origin` | `arm` | takeoff origin: pose at arming, first pose seen (`start`), or the EKF origin (`ekf`) |
+| `--origin` | `arm` | takeoff origin: pose at arming, first pose seen (`start`), or the EKF origin (`ekf`). **Use `ekf` for the two-phase mission** (both the survey recording and phase 2), so the field map and the UGV fixes share one frame |
 | `--calib` / `--hfov` | `camera_calib.json` / — | camera calibration; `--hfov` is a rough fallback (degrees) |
 | `--cam-rot` | `0` | camera rotation about its axis: 0 = image top toward the nose, then 90 / 180 / 270 |
 | `--cam-offset` | `0,0,0` | camera position from the flight controller, metres forward, right, down |
@@ -337,6 +344,6 @@ needs its own row-following camera to stay between rows.
 - Calibrate the drone camera, then check accuracy indoors by moving the UGV known distances.
 - Fix the C3 (lower transmit power) or keep the S3 on the drone; confirm the paced car firmware is on the board.
 - GPS and compass on the flight controller, then a hover test outdoors.
-- Feed the poses into the UGV's EKF on the Orange Pi, resolving the 180° heading with the IMU;
+- Feed the poses into the UGV's EKF on the Orange Pi (planned in [`../ugv_navigation`](../ugv_navigation/)), resolving the 180° heading with the IMU;
   STATUS polling gives about 5 Hz, so consider streaming every pose.
 - Optical flow (e.g. MTF-01) on the UGV as an encoder substitute.
