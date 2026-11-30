@@ -74,7 +74,8 @@ Without GPS: "WORLD FRAME unavailable"; positions are then relative to the point
 | `rel_frd` | UGV relative to the drone, body FRD (m) |
 | `h`, `h_src` | camera height above ground used, and its source (`rangefinder` / `local` / `plate` / `fixed`) |
 | `h_all` | every available height estimate (for cross-checking) |
-| `drone` | drone position from takeoff (NED, m) and attitude (deg) |
+| `drone` | drone position from takeoff (NED, m) and attitude (deg); written for **every** frame with attitude, found or not (the field map is built from these) |
+| `drone.rng` | downward rangefinder distance (m, along the drone's down axis), only when a rangefinder is reporting |
 | `px` | plate centre in the image (pixels) |
 | `score` | detection score (can exceed 1.0 when tracking) |
 | `age` | seconds from frame capture to this message |

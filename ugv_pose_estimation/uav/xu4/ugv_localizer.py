@@ -67,7 +67,10 @@ import time
 
 import cv2
 import numpy as np
-from pymavlink import mavutil
+try:
+    from pymavlink import mavutil
+except ImportError:      # only needed to talk to the flight controller; the geometry
+    mavutil = None       # below is also used offline (tests, map building)
 
 import car_detector as cd
 
@@ -687,7 +690,9 @@ def main():
     r_body_cam = (rot_x(math.radians(args.cam_roll)) @ rot_y(math.radians(args.cam_pitch)) @
                   rot_z(math.radians(args.cam_rot)) @ R_BODY_CAM0)
 
-    M = mavutil.mavlink
+    if mavutil is None and not args.no_fc:
+        sys.exit("pymavlink is not installed (pip3 install pymavlink); use --no-fc for bench tests")
+    M = mavutil.mavlink if mavutil is not None else None
     if args.no_fc:
         print("No flight controller: camera fixed at %.2f m, pointing down, image top at %.0f deg"
               % (args.fixed_height, args.fixed_yaw), file=sys.stderr)
@@ -787,6 +792,8 @@ def main():
                                 "roll": round(math.degrees(fd["att"][0]), 1),
                                 "pitch": round(math.degrees(fd["att"][1]), 1),
                                 "yaw": round(math.degrees(fd["att"][2]), 1)}
+                if fd.get("rng") is not None:        # rangefinder: height above the ground
+                    msg["drone"]["rng"] = round(fd["rng"], 2)
             if fd is None:
                 msg["error"] = "no attitude from FC"
             elif det is not None:
@@ -816,6 +823,8 @@ def main():
                                       "pitch": round(math.degrees(pitch), 1),
                                       "yaw": round(math.degrees(yaw), 1)},
                                px=[int(res["px"][0]), int(res["px"][1])], score=round(det["score"], 3))
+                    if fd.get("rng") is not None:
+                        msg["drone"]["rng"] = round(fd["rng"], 2)
                     if not world:
                         warn_once("world", "no LOCAL_POSITION_NED (no GPS fix / EKF origin): "
                                            "positions are relative to the point below the drone.")
