@@ -121,7 +121,8 @@ Check that each step works before moving to the next.
 ## Driving the car
 
 `scripts/row_drive.py` is the bridge described below, with failsafes; see
-[FIELD_GUIDE.md](FIELD_GUIDE.md). It needs the car's ESP to run firmware UGV_SERIAL_V5.
+[FIELD_GUIDE.md](FIELD_GUIDE.md). It needs the car's ESP to run firmware UGV_SERIAL_V5 or newer
+(V8 for throttle up to 1650 us).
 When running `corridor_follower.py` by hand rather than through a launch file, set
 `OPENBLAS_NUM_THREADS=1` first: otherwise NumPy spreads its maths over all cores and the
 follower used 545% CPU (35% with one thread, and faster).

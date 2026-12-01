@@ -170,7 +170,7 @@ def main():
     ap.add_argument('--drive', action='store_true', help='open the ESP and really send commands (default: dry run)')
     ap.add_argument('--check-steering', action='store_true', help='turn the wheels left and right, throttle locked at 1500')
     ap.add_argument('--port', default=ESP_PORT, help='the ESP8266 serial port')
-    ap.add_argument('--throttle', type=int, default=1560, help='forward throttle in us while driving (1550-1600; speed rises quickly)')
+    ap.add_argument('--throttle', type=int, default=1560, help='forward throttle in us while driving (1550-1650; speed rises quickly)')
     c = Config()
     ap.add_argument('--centre', type=int, default=c.centre_us, help='steering pulse that drives straight')
     ap.add_argument('--steer-range', type=int, default=c.steer_range_us, help='full steering = centre +- this many us (cut off at the firmware limits)')
@@ -192,8 +192,8 @@ def main():
     profile = ap.parse_known_args()[0].profile
     ap.set_defaults(**PROFILES[profile])
     a = ap.parse_args()
-    if not 1550 <= a.throttle <= 1600:
-        raise SystemExit('--throttle must be 1550-1600 (the firmware refuses anything else)')
+    if not 1550 <= a.throttle <= 1650:
+        raise SystemExit('--throttle must be 1550-1650 (the firmware refuses anything else)')
     if not (STEER_MIN_US + 100 <= a.centre <= STEER_MAX_US - 100) or not 50 <= a.steer_range <= 350:
         raise SystemExit(f'--centre must be {STEER_MIN_US + 100}-{STEER_MAX_US - 100} and --steer-range 50-350 us')
     if a.rate < 8:
@@ -219,7 +219,7 @@ def main():
         if a.throttle > link.forward_cap_us:
             link.close()
             raise SystemExit(f'The ESP allows forward throttle up to {link.forward_cap_us} us; '
-                             f'upload firmware UGV_SERIAL_V7 for {a.throttle}')
+                             f'upload firmware UGV_SERIAL_V8 for {a.throttle}')
         print(f'ESP ready: forward throttle up to {link.forward_cap_us} us, sessions up to {link.max_run_s:g} s')
         cfg.steer_max_us = link.steer_max_us(link.status())
         if cfg.steer_max_us < STEER_MAX_US:
