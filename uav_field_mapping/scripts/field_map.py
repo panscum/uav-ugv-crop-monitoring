@@ -462,7 +462,45 @@ def render_ground_map(gm, lab, analysis, track=(), ugv=(), size=1200):
     return img
 
 
-def write_package(out_dir, gm, lab, vari, seen, analysis, meta, track=(), ugv=()):
+def ugv_start_from(dets, lanes):
+    """Where the UGV was parked during the survey, from the drone's detections of it.
+
+    dets: list of (north, east, plate_yaw_deg). Returns the map.json `ugv_start` entry, or None
+    with fewer than 3 detections. The plate looks the same both ways round, so the heading is
+    only known as an axis (0-180 deg); the UGV side picks the direction into its lane."""
+    if len(dets) < 3:
+        return None
+    d = np.array(dets, float)
+    c = np.median(d[:, :2], axis=0)
+    spread = float(np.median(np.hypot(d[:, 0] - c[0], d[:, 1] - c[1])))
+    ax = np.radians(2.0 * (d[:, 2] % 180.0))                 # axis average: double the angle
+    yaw = float(np.degrees(np.arctan2(np.sin(ax).mean(), np.cos(ax).mean())) / 2.0) % 180.0
+    out = dict(centre_ne=[round(float(c[0]), 2), round(float(c[1]), 2)], plate_axis_deg=round(yaw, 1),
+               detections=len(d), spread_m=round(spread, 2),
+               moved=bool(spread > 0.3),
+               note="median of the drone's detections during the survey; heading is an axis (0-180 deg)")
+    best = None
+    for L in lanes:
+        a, b = np.array(L["end_a_ne"], float), np.array(L["end_b_ne"], float)
+        u = b - a
+        length = float(np.linalg.norm(u))
+        if length < 1e-6:
+            continue
+        u /= length
+        rel = c - a
+        along = float(rel @ u)
+        across = float(rel @ np.array([u[1], -u[0]]))         # + = left of the a->b direction
+        dist = abs(across) + max(0.0, -along, along - length)
+        if best is None or dist < best[0]:
+            best = (dist, L["id"], along, across, length)
+    if best is not None:
+        out.update(lane_id=best[1], lane_along_m=round(best[2], 2), lane_across_m=round(best[3], 2),
+                   lane_distance_m=round(best[0], 2),
+                   near_end="a" if best[2] < best[4] / 2 else "b")
+    return out
+
+
+def write_package(out_dir, gm, lab, vari, seen, analysis, meta, track=(), ugv=(), ugv_dets=()):
     """Save the map package for the UGV (format: MAP_FORMAT.md). Returns the summary dict."""
     os.makedirs(out_dir, exist_ok=True)
     res = gm.res
@@ -530,7 +568,7 @@ def write_package(out_dir, gm, lab, vari, seen, analysis, meta, track=(), ugv=()
                    free_m2=round(float((lab == FREE).sum()) * res * res, 1)),
         priority=meta.get("priority", "unhealthy"),
         row_bearing_deg=(round((90.0 + analysis["angle"]) % 180.0, 1) if analysis else None),
-        beds=beds, lanes=lanes, source=meta)
+        beds=beds, lanes=lanes, ugv_start=ugv_start_from(list(ugv_dets), lanes), source=meta)
     with open(os.path.join(out_dir, "map.json"), "w") as f:
         json.dump(summary, f, indent=1)
 

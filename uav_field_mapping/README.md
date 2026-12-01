@@ -101,6 +101,12 @@ About 30–60 s on the XU4 for a 3-minute survey (`--step 3` for faster). It kee
 flown at the steady survey height (the climb and the return are skipped), masks out the UGV,
 and prints the beds by priority and the lanes beside them. Look at `$RUN/map_package/preview.png`.
 
+If the UGV was parked in the field during the survey, it also prints where the drone saw it
+(`UGV: parked at N .. E .. , 0.02 m from lane id 5, end b`) and saves that in `map.json` as
+`ugv_start`: the car's start pose for driving without the drone
+([`ugv_navigation`](../ugv_navigation/), `lane_mission.py`). The map can be built any time after
+landing: it only reads the recording.
+
 ### 4. Send it to the UGV
 
 ```bash

@@ -127,8 +127,12 @@ def survey_poses(alt=10.0, spacing=4.8, speed=2.0, fps=5.0, climb=True, seed=2):
     return poses
 
 
-def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, ground_d=0.0):
-    """A folder that looks like a ugv_localizer.py recording."""
+def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, ground_d=0.0, ugv=None, seed=3):
+    """A folder that looks like a ugv_localizer.py recording.
+
+    ugv=(north, east, plate_yaw_deg): a parked UGV that the drone 'detects' (position with
+    ~0.1 m noise) whenever it is within 4 m of the point below the drone. Not drawn in the images."""
+    rng = np.random.default_rng(seed)
     os.makedirs(folder, exist_ok=True)
     calib = os.path.join(folder, "camera_calib.json")
     with open(calib, "w") as f:
@@ -146,6 +150,11 @@ def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, gro
             if rangefinder:
                 cr = math.cos(math.radians(p["roll"])) * math.cos(math.radians(p["pitch"]))
                 drone["rng"] = round((ground_d - p["d"]) / cr, 3)
-            f.write(json.dumps(dict(seq=i + 1, t=1.8e9 + p["t"], frame="takeoff_ned", found=False,
-                                    world=True, drone=drone)) + "\n")
+            line = dict(seq=i + 1, t=1.8e9 + p["t"], frame="takeoff_ned", found=False, world=True, drone=drone)
+            if ugv is not None and math.hypot(ugv[0] - p["n"], ugv[1] - p["e"]) < 4.0 and p["d"] < -4.0:
+                line.update(found=True, ugv=dict(x=round(ugv[0] + rng.normal(0, 0.1), 3),
+                                                 y=round(ugv[1] + rng.normal(0, 0.1), 3), z=0.0,
+                                                 yaw=round((ugv[2] + rng.choice([0.0, 180.0]) + rng.normal(0, 3)) % 360, 1),
+                                                 sigma=0.5))
+            f.write(json.dumps(line) + "\n")
     vw.release()

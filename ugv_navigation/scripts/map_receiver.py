@@ -78,6 +78,7 @@ class FieldMap:
         self.layers = layers
         self.beds = meta.get("beds", [])
         self.lanes = meta.get("lanes", [])
+        self.ugv_start = meta.get("ugv_start")    # where the drone saw the UGV parked, or None
 
     @classmethod
     def load(cls, folder, verify=True):
@@ -159,6 +160,15 @@ class FieldMap:
             s.append("  lane L%d  beside beds %-8s from N %6.1f E %6.1f to N %6.1f E %6.1f  (%.1f m wide)"
                      % (L["priority_rank"], L["beds"], L["end_a_ne"][0], L["end_a_ne"][1],
                         L["end_b_ne"][0], L["end_b_ne"][1], L["width_m"]))
+        u = self.ugv_start
+        if u:
+            s.append("  UGV start (seen by the drone): N %.1f E %.1f, %d detections%s%s"
+                     % (u["centre_ne"][0], u["centre_ne"][1], u["detections"],
+                        "" if "lane_id" not in u else ", lane id %d end %s (%.2f m away)"
+                        % (u["lane_id"], u["near_end"], u["lane_distance_m"]),
+                        "  WARNING: it moved during the survey" if u.get("moved") else ""))
+        else:
+            s.append("  UGV start: not seen during the survey (give lane_mission.py --start-lane)")
         if self.meta["frame"]["origin"] != "ekf":
             s.append("  WARNING: map origin is '%s'. For phase 2 the drone must use the same origin "
                      "(use --origin ekf for both phases)." % self.meta["frame"]["origin"])

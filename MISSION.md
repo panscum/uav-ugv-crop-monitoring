@@ -17,6 +17,7 @@ fix, so **do not reboot or unplug the flight controller between the phases**.
 - [At the field: setup](#at-the-field-setup)
 - [Phase 1: map the field](#phase-1-map-the-field)
 - [Phase 2: drive](#phase-2-drive)
+- [Car-only run: map with the drone, drive without it](#car-only-run-map-with-the-drone-drive-without-it)
 - [After the run](#after-the-run)
 - [If something goes wrong](#if-something-goes-wrong)
 
@@ -181,25 +182,103 @@ A difference of 0.5–2 m is normal (drone GPS error); much more means the origi
 
 ### 2.3 Drive
 
-The global EKF and lane planner (`ugv_navigation/scripts/global_ekf.py`, `lane_planner.py`) are
-not written yet. Until then, drive one lane at a time with the stereo row follower, starting with
-the lane the map ranks first (**L1**), as in
-[`ugv_corridor_following/FIELD_STRAW.md`](ugv_corridor_following/FIELD_STRAW.md):
-
-```bash
-cd ~/uav-ugv-crop-monitoring/ugv_corridor_following
-ros2 launch launch/row_follow.launch.py follower:=field camera_z:=0.17 camera_pitch_deg:=10.9
-# second terminal:
-python3 scripts/row_drive.py --profile field --drive
-```
-
-The drone's fixes and the car monitor log are recorded meanwhile, for building and tuning the
-EKF later.
+Drive the lanes with `lane_mission.py`, exactly as in
+[the car-only run](#car-only-run-map-with-the-drone-drive-without-it), step C (it does not use
+the drone's fixes yet: that is the planned `ugv_navigation/scripts/global_ekf.py`). The drone's
+fixes and the car monitor log are recorded meanwhile, for that later step. Stop
+`espnow_monitor.py --receive-only` first: it holds the ESP8266's USB port, which `lane_mission.py`
+needs to drive (to keep watching the fixes while driving, run `espnow_monitor.py` without
+`--receive-only`, see [`ugv_pose_estimation`](ugv_pose_estimation/README.md#viewing-the-output)).
 
 ### 2.4 Finish
 
 Stop the UGV, Ctrl+C the programs on both computers (so videos and logs close properly), and the
 pilot lands the drone.
+
+---
+
+## Car-only run: map with the drone, drive without it
+
+For when the drone's battery (3–4 min) only covers the survey. The drone maps the field **and
+sees where the car is parked**; it lands; the car then drives the lanes on its own camera
+(furrow follower in each lane, camera odometry + the map for lane ends and U-turns). Details:
+[`ugv_navigation/README.md`](ugv_navigation/README.md). **Not tried on the robot yet:** go
+step by step (one lane, then one U-turn, then more), with someone beside the car.
+
+### A. Once, before the field day
+
+1. Get the code on **both** the XU4 and the Orange Pi (the branch until it is merged):
+   ```bash
+   cd ~/uav-ugv-crop-monitoring && git fetch origin && git checkout car-map-navigation && git pull
+   ```
+2. Orange Pi, tests (each ends with `ALL PASSED`):
+   ```bash
+   cd ~/uav-ugv-crop-monitoring/ugv_navigation
+   python3 tests/test_map_receiver.py && python3 tests/test_ground_odometry.py && python3 tests/test_lane_mission.py
+   ```
+3. The car's box checks from [`ugv_corridor_following/FIELD_CHECKLIST.md`](ugv_corridor_following/FIELD_CHECKLIST.md)
+   (steering direction with `row_drive.py --check-steering --drive`, gyro, stops).
+4. **Odometry check** (10 minutes, motors off). Terminal 1 on the Orange Pi:
+   ```bash
+   cd ~/uav-ugv-crop-monitoring/ugv_navigation
+   ros2 launch launch/field_nav.launch.py camera_z:=0.17 camera_pitch_deg:=10.9
+   ```
+   Terminal 2: `bash ~/uav-ugv-crop-monitoring/ugv_stereo/scripts/record.sh`, push the car
+   slowly 10 m along a tape on straw, Ctrl+C. Then:
+   ```bash
+   python3 scripts/replay_odometry.py $(ls -td ~/bags/stereo_* | head -1) --plot ~/odom_path.png
+   ```
+   `path length` should be 9.7–10.3 m. Much more or less: check `camera_z` (lens height in metres).
+
+### B. At the field: survey with the car parked
+
+1. **Park the car** at the start of a lane **at one edge of the field** (a sweep covers the lanes
+   on one side of the start lane), 0.5–1 m into the lane, pointing along it, its white plate
+   uncovered. **Don't move it again until it drives.**
+2. **Survey** as in the phase 1 steps above, with the short settings so it fits the battery:
+   `survey_mission.py ... --alt 15 --speed 3 --overrun 1.5` (about 2 minutes). Record with
+   `ugv_localizer.py ... --origin ekf` as in 1.3; when the drone is back above the takeoff point,
+   switch to **LAND**; stop the localizer after landing.
+3. **Build the map** on the ground (XU4):
+   ```bash
+   cd ~/uav-ugv-crop-monitoring/uav_field_mapping/scripts
+   RUN=~/recordings/$(ls -t ~/recordings | head -1)
+   python3 build_map.py $RUN
+   ```
+   Check its line `UGV: parked at N .. E .. (.. detections ...), 0.0x m from lane id .., end ..`.
+   If it says the UGV was not seen, the car will need `--start-lane` in C3.
+4. **Send it**: Orange Pi `python3 ~/uav-ugv-crop-monitoring/ugv_navigation/scripts/map_receiver.py --watch`,
+   then XU4 `python3 send_map.py $RUN/map_package --to orangepi@192.168.4.1`. The Orange Pi prints the
+   map and `UGV start (seen by the drone): ...`. Ctrl+C the receiver.
+
+### C. Drive (Orange Pi, two SSH terminals)
+
+1. **Terminal 1**, camera + furrow follower + odometry; leave it running:
+   ```bash
+   cd ~/uav-ugv-crop-monitoring/ugv_navigation
+   ros2 launch launch/field_nav.launch.py camera_z:=0.17 camera_pitch_deg:=10.9
+   ```
+   Wait for `row_fusion` lines (`both: offset ...`) and `ground_odometry` lines (`ok: ...`).
+2. **Terminal 2**, dry run (nothing moves):
+   ```bash
+   cd ~/uav-ugv-crop-monitoring/ugv_navigation
+   python3 scripts/lane_mission.py
+   ```
+   It prints the plan: the lanes in order, which way each U-turn goes, and the distance. The status
+   line should show `row IN VIEW` and `odom ok`. Press `q`.
+3. **One lane** (no turn): `python3 scripts/lane_mission.py --lanes 1 --drive`, press `g`. It
+   should follow the lane and stop with `DONE: all 1 lanes driven` near the end
+   (`--- lane end L..: furrow ended at 29.x of 30.x m`). Without `ugv_start`, add
+   `--start-lane L<n> --start-end a` (or `b`): the lane as `map_receiver.py` printed it, and the end the car is at.
+4. **One U-turn**: put the car back where it started (or give `--start-lane`/`--start-end` for where it is now),
+   then `python3 scripts/lane_mission.py --lanes 2 --drive`, `g`. Watch the `---` lines: `EXIT`, `TURN1`,
+   `CROSS turn radius about ..`, `TURN2`, `ENTER`, `IN_LANE`. If it stops with "U-turn too wide",
+   use `--skip 2` (every other lane).
+5. **More lanes**: `python3 scripts/lane_mission.py --drive` (all in the plan) or `--lanes N`.
+
+**Any key stops it.** `g` resumes only with a furrow in view; after a stop between lanes, carry the
+car to the start of the next lane, pointing in, then `g`. Each run is logged to
+`~/row_logs/mission_<time>.csv`; copy those and `~/bags` to the laptop afterwards.
 
 ---
 
