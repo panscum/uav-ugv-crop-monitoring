@@ -45,6 +45,8 @@ class SessionLog:
         self.partial.replace(self.final)
         print(f'Session log saved: {self.final}', flush=True)
 
+ESPNOW_FIRMWARE = tuple(f'UGV_SERIAL_V{n}' for n in range(4, 9))   # all include pose reception
+
 
 def format_display(row):
     radio = row.get('radio') or {}
@@ -109,8 +111,8 @@ def main():
         while True:
             if link:
                 status = link.status()
-                if status.get('firmware') != 'UGV_SERIAL_V4':
-                    raise RuntimeError('Upload merged UGV_SERIAL_V4 firmware for ESP-NOW reception')
+                if status.get('firmware') not in ESPNOW_FIRMWARE:
+                    raise RuntimeError('Upload UGV_SERIAL_V4 or newer firmware for ESP-NOW reception')
             try:
                 row = json.loads(LATEST.read_text())
                 host_age = max(0, time.time()-row['received_unix'])

@@ -8,7 +8,7 @@ stated: origin = where the drone was armed (or, with `--no-fc`, the floor point 
 | A. Terminal dashboard | `ugv_localizer.py` (default) | the XU4 terminal |
 | B. JSON line | `ugv_localizer.py --json` / `--udp` | terminal, file, or a computer over UDP |
 | C. 24-byte binary packet | `ugv_localizer.py --serial` → drone ESP32 → ESP-NOW | the car's ESP8266 |
-| D. `STATUS` reply (`radio` + `pose`) | car firmware `straight_test` (UGV_SERIAL_V4) | the Orange Pi, on request |
+| D. `STATUS` reply (`radio` + `pose`) | car firmware `straight_test` (UGV_SERIAL_V4 and newer) | the Orange Pi, on request |
 | E. `POSE` text line | radio test tool `ugv/tools/espnow_rx_test` | Arduino Serial Monitor |
 
 ## Frames and conventions
@@ -111,14 +111,14 @@ wall_time,mono_time,seq,age_ms,x,y,yaw_rad,sigma,flags,world_valid,enu,written,p
 `written` = 1 if the serial write succeeded. `seq` matches the `seq` the UGV receives, so a row can
 be matched to the UGV's log to check delivery and end-to-end delay.
 
-## D. Car firmware `STATUS` reply (UGV_SERIAL_V4, `ugv/pose_receiver/`)
+## D. Car firmware `STATUS` reply (UGV_SERIAL_V4 and newer, `ugv/pose_receiver/`)
 
 The car's ESP8266 does not print poses on its own. The Orange Pi sends `STATUS <id>` (about 5 times a
 second from `espnow_monitor.py` or the driving controller) and the reply line includes the radio
 state and the newest pose (`null` until a packet has arrived):
 
 ```json
-{"id":12,"ok":true,"firmware":"UGV_SERIAL_V4", "...motor fields...": "...",
+{"id":12,"ok":true,"firmware":"UGV_SERIAL_V8", "...motor fields...": "...",
  "radio":{"ready":true,"channel":1,"rx":40,"bad":0,"dropped":0,"mac":"60:01:94:70:53:ED"},
  "pose":{"seq":14092,"age_ms":87,"x":0.368445,"y":-0.142988,"yaw_rad":-1.49365,"sigma":0.266425,"flags":3}}
 ```

@@ -10,13 +10,14 @@ RealSense D435i ─▶ /points2 ─▶ corridor_follower.py ─▶ /corridor/sta
 
 ## How it controls the car
 
-- **Throttle** is one fixed pulse (1550-1560 µs; 1500 = neutral). There is no speed sensor: 1560 gave very roughly 1.2 m/s indoors.
+- **Throttle** is one fixed pulse (default 1560 µs, allowed 1550-1650; 1500 = neutral). There is no speed sensor: 1560 gave
+  very roughly 1.2 m/s indoors, and in straw 1560-1570 did not move the car.
 - **Steering** = `k_offset x offset + k_heading x heading - trim` (0.7 and 1.5), as a fraction of full steering;
   pulse = `1750 - 250 x steering` (a **larger pulse turns this car right**), within the firmware's
   1400-2000 µs: 250 µs each way.
   - The camera estimate is about 0.15 s old when it arrives, so the gyro brings it up to date first.
   - `trim` is learned from the gyro while driving: what it takes to go straight.
-- The ESP's firmware (UGV_SERIAL_V6) allows 1550-1560 µs, steering 1400-2000 µs, sessions up to 5 minutes,
+- The ESP's firmware (UGV_SERIAL_V8) allows 1550-1650 µs, steering 1400-2000 µs, sessions up to 5 minutes,
   and goes neutral by itself 250 ms after commands stop.
 
 Measured in the 29 Nov 2026 recording: steering response -0.19 deg/s per µs at that speed, 0.45 s after the
@@ -43,7 +44,8 @@ recorded reversed motion, stops 3.0 s after go about 10 cm off centre (it hit th
 
 ## Not proven yet
 
-- The fixed version has not driven the car. Speed below 1560 µs is unknown, and it coasts after a stop.
+- Indoors between walls, the fixed version has not been shown to work. Speed below 1560 µs is unknown, and it
+  coasts after a stop. The straw field runs are in [FIELD_STRAW.md](FIELD_STRAW.md).
 - Real crop rows: the ridge settings (6-60 cm, `config/row_params.yaml`) are estimates.
 - Bends: only gentle ones; sharp ones will trip the angle or one-side stop. It can't turn into the next row.
 

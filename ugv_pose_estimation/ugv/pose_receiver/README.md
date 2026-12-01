@@ -20,7 +20,7 @@ ESP-NOW radio packets do not have a serial baud setting. The 921600 setting in t
 
 | File | Purpose |
 |---|---|
-| `ugv_test/firmware/straight_test/straight_test.ino` | Main **UGV_SERIAL_V4** ESP8266 sketch. Initializes radio and servos; handles USB STATUS, ARM, CMD, STOP and STEER_ARM commands. Boots neutral/disarmed. |
+| `ugv_test/firmware/straight_test/straight_test.ino` | Main **UGV_SERIAL_V8** ESP8266 sketch. Initializes radio and servos; handles USB STATUS, ARM, CMD, STOP and STEER_ARM commands. Boots neutral/disarmed. |
 | `ugv_test/firmware/straight_test/EspNowPose.h` | Receives and validates pose packets, queues them, decodes the latest pose and adds telemetry to STATUS replies. Channel is configured here. |
 | `ugv_test/firmware/straight_test/PacedSerial.h` | Sends serial output in 32-byte bursts with 1 ms pauses, retaining 921600 baud. Services motor deadlines during pauses. Added after missing chunks were observed in JSON replies. |
 | `ugv_test/firmware/straight_test/Deadlines.h` | Shared motor duration/watchdog and throttle validation logic. |
@@ -186,7 +186,7 @@ Validation checks exact size, header, XOR, finite float values and nonnegative s
 
 ## Motion limits retained in firmware
 
-Firmware **UGV_SERIAL_V7** (current): driving steering is **1400–2000 us** (V5: 1900), centre **1700 us**. Neutral steering-only sessions permit **1300–2000 us** and enforce throttle **1500 us**. Forward throttle is **1550–1600 us** (V6: 1560; V4: 1550 only). Driving has a maximum **five-minute** session (V4: ten seconds, too short for row following) and a 250 ms command watchdog. `serial_link.py` accepts V4 to V7 boards and uses the limits the board reports. STATUS does not refresh that watchdog. Session tokens, increasing command sequence numbers and STOP handling remain.
+Firmware **UGV_SERIAL_V8** (current): driving steering is **1400–2000 us** (V5: 1900), centre **1700 us**. Neutral steering-only sessions permit **1300–2000 us** and enforce throttle **1500 us**. Forward throttle is **1550–1650 us** (V7: 1600; V6: 1560; V4: 1550 only). Driving has a maximum **five-minute** session (V4: ten seconds, too short for row following) and a 250 ms command watchdog. `serial_link.py` accepts V4 to V8 boards and uses the limits the board reports. A V7 board may report 1600 or 1650: one build was changed in the field on 29 Nov 2026 without a new name. STATUS does not refresh that watchdog. Session tokens, increasing command sequence numbers and STOP handling remain.
 
 ESP-NOW data is telemetry only: it cannot arm, steer or refresh the watchdog, and is not used to change the PID heading reference. The receiver performs no authenticated sender filtering or localization trust assessment. Software STOP is not a physical power cutoff; neutral can coast.
 

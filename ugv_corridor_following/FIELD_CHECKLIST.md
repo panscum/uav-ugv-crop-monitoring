@@ -66,7 +66,8 @@ with a hand ready to lift it.
 python3 scripts/row_drive.py --drive --throttle 1550 --max-run 3
 ```
 Press **g**. Watch which way it corrects: if it starts 10 cm left of centre it should steer **right**.
-Then 5 s, then 10 s (`--max-run 10` is the default). Only raise the throttle (1555, then 1560) if it doesn't move.
+Then 5 s, then 10 s (`--max-run 10` is the default). Only raise the throttle if it doesn't move, 10 us at a time.
+The firmware (V8) allows up to 1650, but on hard ground 1560 is already fast.
 
 ## 6. Every run
 

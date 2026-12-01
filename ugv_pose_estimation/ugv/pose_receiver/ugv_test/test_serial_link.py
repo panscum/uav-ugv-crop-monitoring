@@ -75,6 +75,20 @@ class SerialTests(unittest.TestCase):
         for t in (1550,1580,1600):l.send(t,1700)
         for t in (1601,1540,1700):
             with self.assertRaises(ValueError):l.send(t,1700)
+        # the 1650 us build made in the field also calls itself V7
+        self.assertEqual(SerialLink.validate_status(dict(v7,forward_cap_us=1650)),(1650,300.0))
+        for cap in (1601,1640,1651):
+            with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v7,forward_cap_us=cap))
+    def test_v8_throttle_cap(self):
+        v8=dict(firmware='UGV_SERIAL_V8',transport='usb_serial',stop_us=1500,centre_us=1700,forward_cap_us=1650,watchdog_ms=250,max_run_ms=300000)
+        self.assertEqual(SerialLink.validate_status(v8),(1650,300.0));self.assertEqual(SerialLink.steer_max_us(v8),2000)
+        for cap in (1600,1651,1700):
+            with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v8,forward_cap_us=cap))
+        with self.assertRaises(RuntimeError):SerialLink.validate_status(dict(v8,firmware='UGV_SERIAL_V6'))
+        l=link();l.session='a'*32;l.forward_cap_us=1650
+        for t in (1500,1550,1600,1650):l.send(t,1700)
+        for t in (1549,1651,1700):
+            with self.assertRaises(ValueError):l.send(t,1700)
     def test_matching_response_id(self):
         l=link();l.port.stale=True;self.assertEqual(l.exchange('STOP')['id'],1)
     def test_command_requires_session_and_limits(self):
