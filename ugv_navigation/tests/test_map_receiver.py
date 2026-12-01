@@ -33,7 +33,11 @@ tmp = tempfile.mkdtemp(prefix="maprx_")
 try:
     # drone side: simulated survey -> build_map.py -> package
     run = os.path.join(tmp, "run")
-    S.write_recording(run, S.survey_poses(), S.Renderer(S.make_texture()))
+    # the UGV parked 1 m inside the start of the lane between beds 3 and 4 (counted from 0)
+    lane_s = 4 * (S.BED_W + S.LANE_W) - S.LANE_W / 2
+    UGV_NE = S.ORIGIN_NE + S.U * 1.0 + S.V * lane_s
+    S.write_recording(run, S.survey_poses(), S.Renderer(S.make_texture()),
+                      ugv=(UGV_NE[0], UGV_NE[1], S.BEARING))
     r = subprocess.run([sys.executable, os.path.join(REPO, "uav_field_mapping", "scripts", "build_map.py"),
                         run, "--quiet"], capture_output=True, text=True)
     check("drone builds a package", r.returncode == 0, r.stderr.strip()[-200:])
@@ -70,6 +74,17 @@ try:
     top = m.lanes_by_priority()[0]
     check("top lane is beside bed #1", worst["id"] in top["beds"], "L1 beside %s" % top["beds"])
     check("far away is unknown", m.state(500.0, 500.0) == "unknown")
+    u = m.ugv_start
+    check("UGV start saved from the detections", u is not None and u["detections"] >= 3,
+          "" if u is None else "%d detections" % u["detections"])
+    if u is not None:
+        err = float(np.hypot(*(np.array(u["centre_ne"]) - UGV_NE)))
+        ax = abs(((u["plate_axis_deg"] - S.BEARING) + 90) % 180 - 90)
+        lane = next((L for L in m.lanes if L["id"] == u.get("lane_id")), None)
+        check("UGV start position", err < 0.15, "%.2f m off" % err)
+        check("UGV start heading axis", ax < 3, "%.1f deg off" % ax)
+        check("UGV start lane = the lane it is in", lane is not None and u["lane_distance_m"] < 0.3
+              and m.state(*u["centre_ne"]) == "free", "lane %s, %.2f m" % (u.get("lane_id"), u.get("lane_distance_m", -1)))
     r0, c0 = m.ne_to_cell(*truth[0]["centre"])
     n0, e0 = m.cell_to_ne(r0, c0)
     check("cell <-> metres", np.hypot(n0 - truth[0]["centre"][0], e0 - truth[0]["centre"][1]) < m.res,

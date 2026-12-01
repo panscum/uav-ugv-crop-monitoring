@@ -69,6 +69,24 @@ Convert positions with x = east, y = north.
 | `lanes[].beds` | `id`s of the beds on either side (one for the outermost lanes) |
 | `priority` | `unhealthy` (worst beds first) or `healthy` (best first), set when the map was built |
 | `row_bearing_deg` | Main direction of the rows, 0–180° from north |
+| `ugv_start` | Where the drone saw the UGV parked during the survey, or `null` if it never saw it (below) |
+
+### `ugv_start`
+
+```json
+"ugv_start": {"centre_ne": [-0.62, 2.48], "plate_axis_deg": 30.0, "detections": 47, "spread_m": 0.11,
+              "moved": false, "lane_id": 5, "lane_along_m": 29.1, "lane_across_m": 0.02,
+              "lane_distance_m": 0.02, "near_end": "b", "note": "..."}
+```
+
+| Field | Meaning |
+|---|---|
+| `centre_ne` | Median of every detection of the UGV during the survey (north, east). Positioned through the same drone pose as the beds, so it is accurate relative to them |
+| `plate_axis_deg` | Direction of the plate's long side, 0–180° (the plate looks the same both ways round, so the UGV side decides which way it faces: into its lane) |
+| `detections`, `spread_m`, `moved` | How many frames saw it, the median distance of a detection from the centre, and `true` if that is over 0.3 m (it moved during the survey) |
+| `lane_id`, `lane_along_m`, `lane_across_m`, `lane_distance_m`, `near_end` | The nearest lane, the position along it from `end_a_ne` and across it (+ = left of a→b), the distance outside it (0 = inside), and the lane end it is nearer to |
+
+`ugv_navigation/scripts/lane_mission.py` uses it as the car's start pose.
 
 ## `layers.npz`
 

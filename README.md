@@ -11,7 +11,7 @@ ground robot (UGV) working between the rows.
 | [`ugv_stereo/`](ugv_stereo/) | **In progress (part 2)** | Depth on the UGV from an Intel RealSense D435i (or, originally, two C920 webcams with synchronized capture, two-stage calibration and stereo matching on the Pi), Orange Pi 5 Plus, ROS 2 Humble: a point cloud of the ground ahead, for following furrows between raised crop rows |
 | [`ugv_corridor_following/`](ugv_corridor_following/) | **In progress (part 3)** | Keeps the UGV centred between two walls using the stereo point cloud (floor and wall fitting, offset and heading, steering output). A rehearsal for following furrows between crop rows |
 | [`uav_field_mapping/`](uav_field_mapping/) | **In progress (mission phase 1)** | The drone flies a survey grid (uploaded to the flight controller), and its recording is turned into a metric map of crop beds (occupied) and straw lanes (free) with a health score per bed, sent to the UGV as a map package |
-| [`ugv_navigation/`](ugv_navigation/) | **In progress (mission phase 2)** | The UGV side of the mission: receives and verifies the drone's map (`map_receiver.py`); planned global EKF (drone fixes + odometry) and lane planner |
+| [`ugv_navigation/`](ugv_navigation/) | **In progress (mission phase 2)** | The UGV side of the mission: receives and verifies the drone's map (`map_receiver.py`), camera odometry from the RealSense (`ground_odometry.py`), and drives the lanes from the map with U-turns between them, without the drone overhead (`lane_mission.py`) |
 | *(future sections)* | Planned | Further parts of the crop-monitoring project will be added here as their own folders |
 
 Each section is self-contained: its own README, run guide, code and docs.
@@ -49,10 +49,11 @@ uav-ugv-crop-monitoring/
 │   ├── MAP_FORMAT.md      ← the map package, file by file
 │   ├── scripts/           ← survey_mission, build_map, send_map, live field_mapper
 │   └── tests/             ← simulated field and survey flights
-└── ugv_navigation/        ← mission phase 2 (car): map receiver; EKF and planner planned
-    ├── README.md          ← receiving the map, using it in code, plans
-    ├── scripts/           ← map_receiver.py
-    └── tests/             ← delivery and verification test
+└── ugv_navigation/        ← mission phase 2 (car): map receiver, camera odometry, lane mission
+    ├── README.md          ← receiving the map, odometry, lane mission, how it works
+    ├── launch/            ← field_nav.launch.py: camera, furrow follower, odometry
+    ├── scripts/           ← map_receiver, ground_odometry, lane_mission (+ their cores), replay
+    └── tests/             ← hand-over, synthetic camera odometry, simulated lane mission
 ```
 
 ## Getting the code onto each computer

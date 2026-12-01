@@ -56,7 +56,9 @@ PROFILES = {
     'corridor': {},
     # straw furrow about as wide as the robot: straight is ~1770 (measured 29 Nov 2026), firmer gains,
     # tight stops. Gains from simulation with 3 cm / 2 deg noisy estimates, lost frames and bumps.
-    'field': dict(centre=1770, k_offset=1.0, k_heading=2.5, max_offset=0.25, max_heading=18.0, one_side=1.0, max_run=3.0),
+    # throttle 1650: below that the car does not drive properly in the straw field (team, 1 Dec 2026)
+    'field': dict(centre=1770, k_offset=1.0, k_heading=2.5, max_offset=0.25, max_heading=18.0, one_side=1.0, max_run=3.0,
+                  throttle=1650),
 }
 PROFILE_CONFIG = {'corridor': {}, 'field': dict(jump_offset_m=0.15)}
 

@@ -245,16 +245,19 @@ def main():
                                   min_area_px=args.min_bed_m2 / (args.res ** 2),
                                   lane_search_px=args.lane_search_m / args.res)
     track = [(p[1][0], p[1][1]) for p in (poses[i] for i in use)]
-    ugv = []
+    ugv, ugv_dets = [], []
     for m in lines:
         if m.get("found") and m.get("world") and "ugv" in m:
             g = m["ugv"]
-            ugv.append((g["y"], g["x"]) if m.get("frame") == "takeoff_enu" else (g["x"], g["y"]))
+            enu = m.get("frame") == "takeoff_enu"
+            ugv.append((g["y"], g["x"]) if enu else (g["x"], g["y"]))
+            yaw = float(g.get("yaw", 0.0))
+            ugv_dets.append((ugv[-1][0], ugv[-1][1], (90.0 - yaw) if enu else yaw))
     meta = dict(run=os.path.abspath(run), origin=info.get("origin", "unknown"), frames_used=used,
                 survey_height_m=round(survey_h, 2), calibration=str(calib_src),
                 priority=args.priority, segmentation={k: getattr(args, k) for k in fs.DEFAULTS},
                 built=time.strftime("%Y-%m-%d %H:%M:%S"))
-    summary = write_package(out, gm, lab, vari, seen, an, meta, track=track, ugv=ugv[::5])
+    summary = write_package(out, gm, lab, vari, seen, an, meta, track=track, ugv=ugv[::5], ugv_dets=ugv_dets)
     print("Map package written to %s  (%d frames, %.0f s)" % (out, used, time.time() - t0))
     print("  %d beds, %d lanes, crop %.1f m^2, free %.1f m^2"
           % (len(summary["beds"]), len(summary["lanes"]), summary["stats"]["crop_m2"],
@@ -262,6 +265,16 @@ def main():
     for b in summary["beds"][:5]:
         print("  bed  #%d  health %3.0f%%  centre N %.1f E %.1f  length %.1f m"
               % (b["priority_rank"], 100 * b["health"], b["centre_ne"][0], b["centre_ne"][1], b["length_m"]))
+    us = summary.get("ugv_start")
+    if us is None:
+        print("  UGV: not seen during the survey (the UGV side needs --start-lane then)")
+    else:
+        print("  UGV: parked at N %.1f E %.1f (%d detections, spread %.2f m)%s"
+              % (us["centre_ne"][0], us["centre_ne"][1], us["detections"], us["spread_m"],
+                 "" if "lane_id" not in us else ", %.2f m from lane id %d, end %s"
+                 % (us["lane_distance_m"], us["lane_id"], us["near_end"])))
+        if us["moved"]:
+            print("  WARNING: the UGV seems to have moved during the survey; check its start position")
     for Ln in summary["lanes"][:3]:
         print("  lane L%d  next to beds %s  from N %.1f E %.1f to N %.1f E %.1f"
               % (Ln["priority_rank"], Ln["beds"], Ln["end_a_ne"][0], Ln["end_a_ne"][1],

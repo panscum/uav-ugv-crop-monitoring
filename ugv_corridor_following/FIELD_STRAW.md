@@ -35,7 +35,7 @@ Box checks (steering, gyro, stops) as in FIELD_CHECKLIST.md first. Then, centred
 python3 scripts/row_drive.py --profile field              # dry run: turn it by hand, watch the steering
 python3 scripts/row_drive.py --profile field --drive      # 3 s
 ```
-`--profile field`: straight 1770, gains 1.0 / 2.5, stops at 25 cm off-centre, 18 degrees, 1 s with one side, 3 s runs.
+`--profile field`: throttle 1650, straight 1770, gains 1.0 / 2.5, stops at 25 cm off-centre, 18 degrees, 1 s with one side, 3 s runs.
 It stops for a person or anything taller than about 27 cm within 1.4 m, when colour and depth disagree,
 when the furrow is unclear, and for everything in FIELD_CHECKLIST.md.
 
