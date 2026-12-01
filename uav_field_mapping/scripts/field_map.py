@@ -471,13 +471,24 @@ def ugv_start_from(dets, lanes):
     if len(dets) < 3:
         return None
     d = np.array(dets, float)
+    # the main cluster: false detections elsewhere (white objects) must not pull the centre or
+    # look like the car moving (1 Dec 2026: 1270 detections, a tight cluster plus stray ones)
     c = np.median(d[:, :2], axis=0)
-    spread = float(np.median(np.hypot(d[:, 0] - c[0], d[:, 1] - c[1])))
-    ax = np.radians(2.0 * (d[:, 2] % 180.0))                 # axis average: double the angle
+    for _ in range(3):
+        near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < 0.75
+        if near.sum() < 3:
+            break
+        c = np.median(d[near, :2], axis=0)
+    near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < 0.75
+    if near.sum() < 3:
+        near = np.ones(len(d), bool)
+    spread = float(np.median(np.hypot(d[near, 0] - c[0], d[near, 1] - c[1])))
+    ax = np.radians(2.0 * (d[near, 2] % 180.0))              # axis average: double the angle
     yaw = float(np.degrees(np.arctan2(np.sin(ax).mean(), np.cos(ax).mean())) / 2.0) % 180.0
+    share = float(near.mean())
     out = dict(centre_ne=[round(float(c[0]), 2), round(float(c[1]), 2)], plate_axis_deg=round(yaw, 1),
-               detections=len(d), spread_m=round(spread, 2),
-               moved=bool(spread > 0.3),
+               detections=len(d), in_cluster=int(near.sum()), spread_m=round(spread, 2),
+               moved=bool(spread > 0.3 or share < 0.5),
                note="median of the drone's detections during the survey; heading is an axis (0-180 deg)")
     best = None
     for L in lanes:

@@ -72,9 +72,13 @@ check("1 mrad of latitude ~ 111 m north", abs(lat - lat0 - 0.001) < 2e-5, "%.6f 
 wps, st = SM.plan_survey((2, -4), 30, 30, 15, 10, 64.0, 50.0, 0.6)
 items = SM.mission_items(lat0, lon0, wps, 10.0, 2.0)
 cmds = [it[1] for it in items]
-check("mission order", cmds[:3] == [SM.CMD_NAV_WAYPOINT, SM.CMD_NAV_TAKEOFF, SM.CMD_DO_CHANGE_SPEED]
+check("mission order", cmds[:5] == [SM.CMD_NAV_WAYPOINT, SM.CMD_NAV_TAKEOFF, SM.CMD_DO_CHANGE_SPEED,
+                                    SM.CMD_NAV_WAYPOINT, SM.CMD_DO_CHANGE_SPEED]
       and cmds[-1] == SM.CMD_NAV_LOITER_UNLIM and items[-1][6:8] == (lat0, lon0),
-      "home, takeoff, speed, %d waypoints, back home, hover" % len(wps))
+      "home, takeoff, speed, waypoint 1, speed again, %d more waypoints, back home, hover" % (len(wps) - 1))
+spd = [it for it in items if it[1] == SM.CMD_DO_CHANGE_SPEED]
+check("speed set twice, ground speed 2.0 m/s", len(spd) == 2 and all(it[2] == 1 and it[3] == 2.0 for it in spd),
+      "%d speed items" % len(spd))
 check("ends hovering above takeoff, no landing", 21 not in cmds and 20 not in cmds,
       "no NAV_LAND / RTL in the mission")
 with tempfile.TemporaryDirectory() as td:

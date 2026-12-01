@@ -124,13 +124,22 @@ def latlon_to_ne(lat0, lon0, lat, lon):
 
 def mission_items(home_lat, home_lon, wps_ne, alt, speed):
     """ArduPilot mission: home, takeoff, speed, the passes, back above home, hover there.
-    Each item: (frame, command, p1, p2, p3, p4, lat, lon, alt)."""
+    Each item: (frame, command, p1, p2, p3, p4, lat, lon, alt).
+
+    The speed is sent twice. ArduPilot runs a DO command while the NAV command before it is
+    flying, and the first waypoint after a takeoff re-initialises the waypoint controller to
+    its default speed (WPNAV_SPEED), so a speed set only during the takeoff is lost (seen
+    1 Dec 2026: flown much faster than --speed). The second one, after the first waypoint,
+    runs once the waypoint controller is active and holds for the rest of the mission."""
+    speed_item = (MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_DO_CHANGE_SPEED, 1, speed, -1, 0, 0, 0, 0)
     items = [(MAV_FRAME_GLOBAL, CMD_NAV_WAYPOINT, 0, 0, 0, 0, home_lat, home_lon, 0.0),
              (MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_NAV_TAKEOFF, 0, 0, 0, 0, home_lat, home_lon, alt),
-             (MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_DO_CHANGE_SPEED, 1, speed, -1, 0, 0, 0, 0)]
-    for n, e in wps_ne:
+             speed_item]
+    for i, (n, e) in enumerate(wps_ne):
         lat, lon = ne_to_latlon(home_lat, home_lon, n, e)
         items.append((MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_NAV_WAYPOINT, 0, 0, 0, 0, lat, lon, alt))
+        if i == 0:
+            items.append(speed_item)
     items.append((MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_NAV_WAYPOINT, 0, 0, 0, 0, home_lat, home_lon, alt))
     items.append((MAV_FRAME_GLOBAL_RELATIVE_ALT, CMD_NAV_LOITER_UNLIM, 0, 0, 0, 0, home_lat, home_lon, alt))
     return items
@@ -338,6 +347,8 @@ def main(argv=None):
             upload(conn, items)
         except RuntimeError as e:
             sys.exit("Upload FAILED: %s" % e)
+        print("Speed: %.1f m/s, set in the mission after takeoff and again at the first waypoint. If it\n"
+              "still flies faster, set WPNAV_SPEED to %d (cm/s) in Mission Planner." % (args.speed, round(args.speed * 100)))
         print("Done. This script does not arm or change mode: take off in LOITER, then switch to\n"
               "AUTO on the transmitter. The drone flies the passes, returns above the takeoff\n"
               "point and hovers (LOITER_UNLIM) until you change mode.")
