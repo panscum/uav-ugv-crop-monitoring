@@ -24,8 +24,9 @@ RealSense ─┬▶ row_fusion.py      ─▶ /corridor/state  (where the furrow
 | `scripts/global_ekf.py` | Planned | Later: the drone's fixes as one more correction, when the drone can stay up |
 
 **Not tried on the robot yet.** Everything above has been tested on simulated images, a
-simulated car and simulated fields; the first real runs are also the first real test of the
-furrow follower driving (see [`../ugv_corridor_following/FIELD_STRAW.md`](../ugv_corridor_following/FIELD_STRAW.md)).
+simulated car and simulated fields. The furrow follower itself has driven short runs on the real
+row (29 Nov 2026, [`../ugv_corridor_following/FIELD_STRAW.md`](../ugv_corridor_following/FIELD_STRAW.md)),
+but not whole lanes or turns.
 The exact field-day steps are in [`../MISSION.md`](../MISSION.md#car-only-run-map-with-the-drone-drive-without-it).
 
 - [Setup](#setup)
@@ -131,14 +132,17 @@ The car must be at the start of that lane, pointing into it, with the furrow in 
 | `--order` | `sweep` | `sweep` = neighbouring lanes across the field (towards the side with more lanes); `priority` = by priority rank, with longer headland crossings |
 | `--skip` | 1 | sweep every Nth lane: `2` if the U-turn is too wide for the next lane |
 | `--exit` | 1.0 | m driven out of a lane before turning |
-| `--turn-radius` | 0.9 | first guess (m); measured during each first 90° turn |
-| `--odometry` | `camera` | `speed`: assume `--speed` m/s and the gyro (no camera odometry; much less accurate) |
+| `--turn-radius` | 0.7 | first guess (m); measured during each first 90° turn |
+| `--odometry` | `camera` | `speed`: assume `--speed` m/s (default 0.5) and the gyro (no camera odometry; much less accurate) |
 | `--max-time` | 600 | s |
-| `--drive`, `--port`, `--throttle`, `--centre`, `--steer-range`, `--steer-direction`, `--k-offset`, `--k-heading` | as `row_drive.py --profile field` | the car and its steering |
+| `--throttle` | 1650 | µs, 1550–1650 (needs firmware V8, or the 1650 µs V7 build). The car does not drive properly in the straw field below 1650 |
+| `--drive`, `--port`, `--centre`, `--steer-range`, `--steer-direction`, `--k-offset`, `--k-heading` | as `row_drive.py --profile field` | the car and its steering |
 
 **Stops** (car neutral; press g to resume once the furrow is in view): every `row_drive.py`
 failsafe while in a lane (furrow lost *before* the lane end, one side only, turned or off-centre
-too far, gyro, steering against the gyro, full lock), and: camera odometry silent; a headland
+too far, gyro, steering against the gyro, full lock), and: camera odometry silent; **stalled**
+(moved under 10 cm in 2 s while driving, e.g. thick straw); **tilted** over 12° (climbing a bed;
+not checked during the 90° turns, where cornering looks like tilt); a headland
 step taking too long; a U-turn too wide for the next lane (stops in the headland); not lined up
 at the next lane's mouth; no furrow found 2.5 m into the next lane; the map saying it is on a bed
 during a turn; the time limit; the ESP's 250 ms watchdog; any key, Ctrl+C, closing the terminal,
@@ -193,7 +197,8 @@ python3 tests/test_lane_mission.py     # simulated car, field and follower: lane
   5 % long: every lane driven, at most 11 cm off the furrow centre, never on a bed. Over 20
   random variations: 18 finished, 2 stopped mid-lane (odometry 5 % short and the map's lane end
   0.4 m long made the furrow end look early: a stop, not a turn), none touched a bed. A car whose
-  turn is too wide (1.3 m radius) stops in the headland; a furrow lost mid-lane stops it.
+  turn is too wide (1.3 m radius) stops in the headland; a furrow lost mid-lane stops it; a car
+  stuck in straw stops after 2 s; tilting over 12° in a lane stops it; no odometry: it won't start.
 
 ---
 
@@ -226,9 +231,12 @@ its centre line, then onto the furrow once the follower sees it; hand over to th
 ## Limitations
 
 - **Not tried on the robot.** Start with `--lanes 1`, then `--lanes 2`, with someone beside it.
-- **U-turn radius.** The 29 Nov steering measurements suggest roughly 1 m at full left and more
-  to the right at 1.2 m/s, close to half the lane spacing (about 0.8–0.9 m). If it stops with
-  "U-turn too wide", use `--skip 2` (every other lane).
+- **U-turn radius.** The 29 Nov straw runs measured 0.27 °/s of turn per µs of steering at 0.8 m/s:
+  roughly 0.5 m radius at full left (350 µs) and 0.7 m at full right (250 µs), under half the lane
+  spacing (about 0.8–0.9 m), so U-turns into the next lane should fit. If it stops with "U-turn too
+  wide", use `--skip 2` (every other lane).
+- **Speed in straw** varies (0.15–1.1 m/s at the same throttle on 29 Nov) and so does how strongly the
+  steering acts; the camera odometry measures the real speed, and the stall stop catches thick straw.
 - **Headlands** need about 2–2.5 m of open ground past the bed ends (run-out + turn radius).
 - **Sweep** covers the lanes on one side of the start lane: park the car in an edge lane to
   cover the whole field.

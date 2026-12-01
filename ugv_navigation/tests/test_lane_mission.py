@@ -87,7 +87,7 @@ def follower(p, h, rng):
 
 
 def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, count=0, skip=1,
-             seed=0, t_max=300.0):
+             seed=0, t_max=300.0, stall_at=None):
     rng = np.random.default_rng(seed)
     cfg = Config(centre_us=1770, k_offset=1.0, k_heading=2.5, max_offset_m=0.25, max_heading_deg=18.0,
                  one_side_s=1.0, max_run_s=3.0, jump_offset_m=0.15)
@@ -111,7 +111,7 @@ def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, 
     # let the gyro settle, then press g
     while t < t_max:
         moving = cmd is not None
-        v = 1.0 if moving else 0.0
+        v = 1.0 if moving and (stall_at is None or t < stall_at) else 0.0
         target = (rd.steer if moving else 0.0) + trim
         steer_act += (target - steer_act) * min(1.0, dt / 0.25)       # steering lag
         rate = v * steer_act / radius                                 # + = left
@@ -201,7 +201,30 @@ m, r = simulate(lanes, count=2, seed=5)
 follower = saved
 check('furrow lost mid-lane: stops (no turn)', m.phase == 'STOPPED' and lanes_done(m) == 0, m.reason)
 
-# 6. no camera odometry: refuses to start
+# 6. stuck in thick straw: the odometry sees no movement -> stop
+m, r = simulate(map_lanes(), count=2, seed=6, stall_at=8.0)
+check('stalled in straw: stops', m.phase == 'STOPPED' and 'stalled' in m.reason, m.reason)
+
+# 7. climbing a bed (tilt) in a lane -> stop
+lanes = map_lanes()
+runs = M.plan_lanes(lanes, M.find_lane(lanes, 'L6'), 'a', count=2)
+m = M.Mission(runs, RowDrive(Config(max_run_s=1e6)))
+for i in range(100):
+    m.on_gyro(i * 0.01, 0.0)
+m.on_odom(1.0, True, 0.0, 0.0, 0.0)
+m.on_state(1.0, True, 0.0, 0.0, 0.25, 0.25)
+ok, msg = m.go(1.0)
+tick_t = 1.0
+for i in range(1, 30):
+    tick_t = 1.0 + 0.05 * i
+    m.on_gyro(tick_t, 0.0)
+    m.on_odom(tick_t, True, 0.05, 0.0, 0.0)
+    m.on_state(tick_t, True, 0.0, 0.0, 0.25, 0.25)
+    m.on_tilt(tick_t, 16.0 if i > 10 else 2.0)
+    m.tick(tick_t)
+check('tilted over 12 deg in a lane: stops', ok and m.phase == 'STOPPED' and 'tilted' in m.reason, m.reason)
+
+# 8. no camera odometry: refuses to start
 rd = RowDrive(Config())
 lanes = map_lanes()
 runs = M.plan_lanes(lanes, M.find_lane(lanes, 'L6'), 'a', count=2)

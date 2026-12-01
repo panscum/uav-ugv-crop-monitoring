@@ -268,7 +268,9 @@ step by step (one lane, then one U-turn, then more), with someone beside the car
    line should show `row IN VIEW` and `odom ok`. Press `q`.
 3. **One lane** (no turn): `python3 scripts/lane_mission.py --lanes 1 --drive`, press `g`. It
    should follow the lane and stop with `DONE: all 1 lanes driven` near the end
-   (`--- lane end L..: furrow ended at 29.x of 30.x m`). Without `ugv_start`, add
+   (`--- lane end L..: furrow ended at 29.x of 30.x m`). Throttle is 1650 µs by default (the car
+   doesn't drive properly in the field below that; it needs firmware V8). If it stops with `stalled`
+   (thick straw), push it free and press `g`. Without `ugv_start`, add
    `--start-lane L<n> --start-end a` (or `b`): the lane as `map_receiver.py` printed it, and the end the car is at.
 4. **One U-turn**: put the car back where it started (or give `--start-lane`/`--start-end` for where it is now),
    then `python3 scripts/lane_mission.py --lanes 2 --drive`, `g`. Watch the `---` lines: `EXIT`, `TURN1`,

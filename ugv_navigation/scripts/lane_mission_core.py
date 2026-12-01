@@ -14,6 +14,7 @@ Map frame: metres north, east (map.json). Headings are compass bearings (rad, cl
 north). Robot frame: x forward, y left; turns and steering + = LEFT.
 """
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -151,7 +152,7 @@ class MissionConfig:
     overrun_m: float = 1.5          # odometry this far past the map's lane end = lane end anyway
     exit_m: float = 1.0             # drive this far out of the lane before turning (room to line up again)
     turn_lead_deg: float = 12.0     # stop turning this early (steering takes time to centre)
-    turn_radius_m: float = 0.9      # first guess; measured during each first turn
+    turn_radius_m: float = 0.7      # first guess (29 Nov straw runs: ~0.5 m left, ~0.7 m right); measured on each first turn
     enter_lookahead_m: float = 0.8
     enter_max_m: float = 2.5        # no furrow this far into the next lane: stop
     enter_tolerance_m: float = 0.35 # further than this from the lane line at its mouth: stop
@@ -162,8 +163,12 @@ class MissionConfig:
     lane_odom_lost_s: float = 2.0   # in a lane the follower steers, so allow longer
     phase_s: float = 12.0           # any headland step taking longer than this: stop
     bed_stop_s: float = 1.0         # the map says it's on a bed this long during a turn: stop
-    speed_mps: float = 1.0          # 'speed' odometry (no camera odometry): assumed speed
+    speed_mps: float = 0.5          # 'speed' odometry (no camera odometry): assumed speed
     max_time_s: float = 600.0
+    stall_s: float = 2.0            # driving but the odometry shows no movement this long: stop (thick straw)
+    stall_mps: float = 0.05
+    max_tilt_deg: float = 12.0      # tilted further (climbing a bed) for tilt_s: stop. Not checked in the turns,
+    tilt_s: float = 0.3             # where the sideways acceleration looks like tilt
 
 
 HEADLAND = ('EXIT', 'TURN1', 'CROSS', 'TURN2', 'ENTER')
@@ -192,6 +197,10 @@ class Mission:
         self.side = 1                          # U-turn to the left (+1) or right (-1)
         self.on_bed_since = None
         self.stopped_in = None                 # the phase it was in when it stopped
+        self.tilt_since = None
+        self.tilt = 0.0                        # degrees from level, from the accelerometer
+        self.trail = deque()                   # (t, position) over the last stall_s, for the stall check
+        self.go_t = 0.0
         self.exit_from = 0.0                   # odometry distance when the last lane ended
         self.cross_gap = 0.0                   # metres across to the next lane
         self.last_speed = 0.0                  # m/s from the camera odometry, for short dropouts
@@ -214,6 +223,9 @@ class Mission:
         if (self.phase == 'IN_LANE' and valid and math.isfinite(left) and math.isfinite(right)
                 and math.isfinite(offset) and math.isfinite(heading_deg)):
             self.loc.correct(self.run, offset, math.radians(heading_deg))
+
+    def on_tilt(self, t, deg):
+        self.tilt = deg
 
     def on_odom(self, t, valid, dx, dy, dyaw):
         if self.odometry != 'camera':
@@ -282,6 +294,9 @@ class Mission:
         self.rd.cfg.max_run_s = 1e6            # the mission has its own limits
         if self.start_t is None:
             self.start_t = t
+        self.tilt_since = None
+        self.trail.clear()
+        self.go_t = t
         self._set(t, 'IN_LANE', self.run.name)
         return True, 'following %s (%d of %d), %.1f m long' % (self.run.name, self.idx + 1, len(self.runs), self.run.length)
 
@@ -308,6 +323,25 @@ class Mission:
             if self.odom_t is None or t - self.odom_t > limit:
                 self.stop(t, 'no camera odometry for %.1f s (/ugv/odom)' % limit)
                 return None
+        # stalled: commanded forward but the camera odometry sees (almost) no movement over stall_s
+        # (29 Nov: thick straw). Net movement, so odometry noise standing still doesn't hide it.
+        if self.odometry == 'camera':
+            self.trail.append((t, self.loc.p.copy()))
+            while len(self.trail) > 2 and self.trail[1][0] <= t - c.stall_s:
+                self.trail.popleft()
+            t0, p0 = self.trail[0]
+            if (t - t0 >= c.stall_s and t - self.go_t > c.stall_s + 1.0
+                    and float(np.linalg.norm(self.loc.p - p0)) < c.stall_mps * c.stall_s):
+                self.stop(t, 'stalled: moved under %.0f cm in %g s (thick straw? push it free, then g)'
+                          % (100 * c.stall_mps * c.stall_s, c.stall_s))
+                return None
+        if self.phase not in ('TURN1', 'TURN2') and self.tilt > c.max_tilt_deg:
+            self.tilt_since = t if self.tilt_since is None else self.tilt_since
+            if t - self.tilt_since > c.tilt_s:
+                self.stop(t, 'tilted %.0f deg (climbing a bed?)' % self.tilt)
+                return None
+        else:
+            self.tilt_since = None
         run = self.run
         s = run.along(self.loc.p)
 

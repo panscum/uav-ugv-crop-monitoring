@@ -17,7 +17,7 @@ Start: where the drone saw the car parked during the survey (map.json ugv_start)
 
 Stops (car neutral, waits for g): every row_drive.py failsafe while in a lane (row lost
 before the lane end, one side, turned or off-centre too far, gyro, steering), plus: camera
-odometry silent, a headland step taking too long, a U-turn too wide for the next lane, not
+odometry silent, stalled (no movement for 2 s), tilted over 12 deg, a headland step taking too long, a U-turn too wide for the next lane, not
 lined up at the next lane's mouth, no furrow found in the next lane, the map saying it is on
 a bed during a turn, the mission time limit, the ESP watchdog (250 ms), any key, Ctrl+C,
 closing the terminal, or: ros2 topic pub --once /lane_mission/stop std_msgs/msg/Empty
@@ -57,6 +57,7 @@ class Bridge(Node):
         self.lock = threading.Lock()
         self.up = self.bias = None
         self.rest = []
+        self.acc = None                          # low-passed accelerometer, for the tilt
         self.create_subscription(Float32MultiArray, '/corridor/state', self.on_state, 10)
         self.create_subscription(Imu, '/camera/camera/imu', self.on_imu, qos_profile_sensor_data)
         self.create_subscription(Float64MultiArray, '/ugv/odom', self.on_odom, 20)
@@ -79,6 +80,10 @@ class Bridge(Node):
                 self.rest = []
             if self.up is not None:
                 self.m.on_gyro(now, float((w - self.bias) @ self.up))
+                self.acc = a if self.acc is None else self.acc + 0.05 * (a - self.acc)   # ~0.1 s at 200 Hz
+                n = np.linalg.norm(self.acc)
+                if n > 1.0:
+                    self.m.on_tilt(now, float(np.degrees(np.arccos(np.clip(self.acc @ self.up / n, -1, 1)))))
 
     def on_state(self, msg):
         d = list(msg.data) + [float('nan')] * 7
@@ -127,13 +132,14 @@ def main():
     ap.add_argument('--skip', type=int, default=1, help='sweep every Nth lane (2 = every other lane, for wider U-turns)')
     ap.add_argument('--odometry', choices=('camera', 'speed'), default='camera',
                     help='camera = ground_odometry.py; speed = assume --speed and the gyro (much less accurate)')
-    ap.add_argument('--speed', type=float, default=1.0, help='m/s assumed with --odometry speed')
+    ap.add_argument('--speed', type=float, default=M.MissionConfig.speed_mps, help='m/s assumed with --odometry speed')
     ap.add_argument('--exit', type=float, default=M.MissionConfig.exit_m, help='m driven out of a lane before turning')
     ap.add_argument('--turn-radius', type=float, default=M.MissionConfig.turn_radius_m, help='first guess, m (measured on the first turn)')
     ap.add_argument('--max-time', type=float, default=M.MissionConfig.max_time_s, help='stop after this many seconds')
     ap.add_argument('--drive', action='store_true', help='open the ESP and really send commands (default: dry run)')
     ap.add_argument('--port', default=ESP_PORT)
-    ap.add_argument('--throttle', type=int, default=1560)
+    ap.add_argument('--throttle', type=int, default=1650,
+                    help='forward throttle, us (1550-1650; in the straw field the car does not drive properly below 1650)')
     c = Config()
     f = PROFILES['field']
     ap.add_argument('--centre', type=int, default=f['centre'])
@@ -143,8 +149,8 @@ def main():
     ap.add_argument('--k-heading', type=float, default=f['k_heading'])
     ap.add_argument('--rate', type=float, default=20.0)
     a = ap.parse_args()
-    if not 1550 <= a.throttle <= 1600:
-        raise SystemExit('--throttle must be 1550-1600')
+    if not 1550 <= a.throttle <= 1650:
+        raise SystemExit('--throttle must be 1550-1650 (the firmware refuses anything else)')
     if not (STEER_MIN_US + 100 <= a.centre <= STEER_MAX_US - 100) or not 50 <= a.steer_range <= 350:
         raise SystemExit(f'--centre must be {STEER_MIN_US + 100}-{STEER_MAX_US - 100} and --steer-range 50-350 us')
     if a.rate < 8 or a.skip < 1:
@@ -200,7 +206,8 @@ def main():
         link = SerialLink(a.port)
         if a.throttle > link.forward_cap_us:
             link.close()
-            raise SystemExit(f'The ESP allows forward throttle up to {link.forward_cap_us} us')
+            raise SystemExit(f'The ESP allows forward throttle up to {link.forward_cap_us} us; '
+                             f'upload firmware UGV_SERIAL_V8 for {a.throttle}')
         cfg.steer_max_us = link.steer_max_us(link.status())
         print(f'ESP ready: forward throttle up to {link.forward_cap_us} us, sessions up to {link.max_run_s:g} s')
     if not sys.stdin.isatty():
