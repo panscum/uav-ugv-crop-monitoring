@@ -172,6 +172,7 @@ class MissionConfig:
 
 
 HEADLAND = ('EXIT', 'TURN1', 'CROSS', 'TURN2', 'ENTER')
+MOVING = ('IN_LANE',) + HEADLAND
 
 
 class Mission:
@@ -189,8 +190,11 @@ class Mission:
         self.phase_t = self.start_t = None
         self.odom_t = None
         self.last_t = None
-        self.gyro_yaw = 0.0                    # integrated gyro, for when odometry drops out
-        self.gyro_used = 0.0
+        self.gyro_yaw = 0.0                    # integrated gyro: every turn comes from here
+        self.gyro_used = 0.0                   # ... up to here it is already in the heading
+        self.odom_stamp = None                 # camera time of the last odometry frame, valid or not
+        self.moved_to = None                   # the position covers the movement up to this time
+        self.ahead = 0.0                       # m added by dead reckoning since the last odometry frame
         self.turn_from = None                  # (heading, position) at the start of TURN1
         self.radius = self.cfg.turn_radius_m
         self.radius_measured = False
@@ -203,7 +207,7 @@ class Mission:
         self.go_t = 0.0
         self.exit_from = 0.0                   # odometry distance when the last lane ended
         self.cross_gap = 0.0                   # metres across to the next lane
-        self.last_speed = 0.0                  # m/s from the camera odometry, for short dropouts
+        self.last_speed = 0.0                  # m/s forward from the camera odometry, for dropouts
         self._tick_t = None
         self.events = []                       # (t, text) for the log
 
@@ -227,22 +231,43 @@ class Mission:
     def on_tilt(self, t, deg):
         self.tilt = deg
 
-    def on_odom(self, t, valid, dx, dy, dyaw):
-        if self.odometry != 'camera':
-            return
-        if valid:
-            if self.odom_t is not None and t > self.odom_t:
-                self.last_speed = math.hypot(dx, dy) / max(t - self.odom_t, 0.03)
-            self.loc.move(dx, dy, dyaw)
-            self.odom_t = t
-            self.gyro_used = self.gyro_yaw
-
-    def _dead_reckon(self, t, dt):
-        """Without fresh camera odometry: assumed speed forward, turns from the gyro."""
+    def _turned(self):
+        """Turn (rad, left +) from the gyro that is not in the heading yet; marks it as used."""
         dyaw = self.gyro_yaw - self.gyro_used
         self.gyro_used = self.gyro_yaw
-        v = self.cfg.speed_mps if self.odometry == 'speed' else self.last_speed
-        self.loc.move(v * dt, 0.0, dyaw)
+        return dyaw
+
+    def on_odom(self, t, valid, dx, dy, dyaw, stamp=None):
+        """One odometry frame. Each frame is measured against the one before it, so a frame that
+        gave nothing (29 Nov: 23-30 % of them in the fast runs) is a piece of movement that no
+        later frame includes: its turn comes from the gyro, its distance from the last speed."""
+        if self.odometry != 'camera':
+            return
+        stamp = t if stamp is None else stamp
+        span = None if self.odom_stamp is None else stamp - self.odom_stamp
+        self.odom_stamp = stamp
+        gyro = self.last_t is not None and t - self.last_t < 0.3
+        turned = self._turned()
+        if valid:
+            if span is not None and span > 0.02:
+                self.last_speed += 0.5 * (max(0.0, min(dx / span, 2.0)) - self.last_speed)
+            self.loc.move(dx - self.ahead, dy, turned if gyro else dyaw)
+            self.odom_t = t
+        else:
+            gap = 0.0 if self.moved_to is None else max(0.0, min(t - self.moved_to, 0.5))
+            go = self.last_speed * gap if self.phase in MOVING else 0.0
+            self.loc.move(go, 0.0, turned)
+        self.moved_to, self.ahead = t, 0.0
+
+    def _dead_reckon(self, t, dt):
+        """No odometry frames arriving: assumed speed forward, turns from the gyro."""
+        if self.odometry == 'speed':
+            self.loc.move(self.cfg.speed_mps * dt, 0.0, self._turned())
+            return
+        go = self.last_speed * max(0.0, min(t - (t if self.moved_to is None else self.moved_to), 0.5))
+        self.loc.move(go, 0.0, self._turned())
+        self.ahead += go
+        self.moved_to = t
 
     # ---------------------------------------------------------------- control helpers
     def _event(self, t, text):
@@ -306,10 +331,9 @@ class Mission:
         c = self.cfg
         dt = 0.0 if self._tick_t is None else min(max(t - self._tick_t, 0.0), 0.2)
         self._tick_t = t
-        fresh = self.odom_t is not None and t - self.odom_t < 0.3
-        if self.odometry == 'speed' or not fresh:
-            if self.phase in ('IN_LANE',) + HEADLAND:
-                self._dead_reckon(t, dt)
+        if self.phase in MOVING and (self.odometry == 'speed' or self.ahead > 0.0
+                                     or self.moved_to is None or t - self.moved_to > 0.2):
+            self._dead_reckon(t, dt)
         if self.phase in ('IDLE', 'DONE', 'STOPPED'):
             return None
         if self.start_t is not None and t - self.start_t > c.max_time_s:

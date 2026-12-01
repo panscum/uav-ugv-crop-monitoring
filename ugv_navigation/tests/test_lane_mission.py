@@ -87,7 +87,7 @@ def follower(p, h, rng):
 
 
 def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, count=0, skip=1,
-             seed=0, t_max=300.0, stall_at=None):
+             seed=0, t_max=300.0, stall_at=None, drop=0.0, silent=0.0):
     rng = np.random.default_rng(seed)
     cfg = Config(centre_us=1770, k_offset=1.0, k_heading=2.5, max_offset_m=0.25, max_heading_deg=18.0,
                  one_side_s=1.0, max_run_s=3.0, jump_offset_m=0.15)
@@ -104,6 +104,9 @@ def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, 
     t, dt = 0.0, 0.01
     last_odo, last_state, last_cmd = 0.0, 0.0, -1.0
     odo_acc = np.zeros(3)
+    drop_until = silent_until = -1.0
+    frames = np.zeros((2, 2))                  # [turning?][gave a movement?]
+    worst_heading, worst_pos = 0.0, 0.0
     cmd = None
     worst_in_lane, bed_hits, path = 0.0, 0, []
     worst_at = bed_first = None
@@ -125,8 +128,17 @@ def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, 
         mission.on_gyro(t, rate + rng.normal(0, 0.01))
         if t - last_odo >= 1 / 15:
             last_odo = t
-            mission.on_odom(t, True, odo_acc[0] + rng.normal(0, 0.003), rng.normal(0, 0.003), odo_acc[2])
-            odo_acc[:] = 0
+            # dropouts as on 29 Nov: bursts of frames that give nothing (a frame after one does not
+            # include what it missed), more often while turning; or no frames at all for a while
+            if t > drop_until and rng.random() < drop * (2.0 if abs(rate) > 0.4 else 1.0):
+                drop_until = t + rng.uniform(0.05, 0.28)
+            if silent and t > silent_until + 4.0 and rng.random() < 0.02:
+                silent_until = t + silent
+            if t > silent_until:
+                ok = t > drop_until
+                frames[int(abs(rate) > 0.4), int(ok)] += 1
+                mission.on_odom(t, ok, (odo_acc[0] + rng.normal(0, 0.003)) * ok, rng.normal(0, 0.003) * ok, odo_acc[2] * ok)
+                odo_acc[:] = 0
         if t - last_state >= 1 / 15:
             last_state = t
             mission.on_state(t, *follower(p, h, rng))
@@ -140,6 +152,9 @@ def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, 
             cmd = mission.tick(t) if started else None
             if mission.phase in ('DONE', 'STOPPED'):
                 break
+        if mission.phase in ('TURN1', 'CROSS', 'TURN2', 'ENTER'):
+            worst_heading = max(worst_heading, abs(math.degrees(M.wrap(mission.loc.h - h))))
+            worst_pos = max(worst_pos, float(np.linalg.norm(mission.loc.p - p)))
         if mission.phase == 'IN_LANE':
             valid, off, *_ = follower(p, h, rng)
             if valid and mission.run.along(mission.loc.p) > 0.3:      # between the beds
@@ -151,7 +166,7 @@ def simulate(lanes, start_lane_key='L6', radius=0.7, odo_scale=1.03, trim=0.05, 
             if bed_hits == 1:
                 bed_first = (round(t, 2), mission.phase, round(float((p - ORIGIN) @ U), 2), round(float((p - ORIGIN) @ LFT), 2))
         path.append(p.copy())
-    return mission, dict(bed_first=bed_first, worst_at=worst_at, worst_in_lane=worst_in_lane, bed_s=bed_hits * dt, t=t, runs=runs, path=np.array(path))
+    return mission, dict(bed_first=bed_first, worst_at=worst_at, worst_in_lane=worst_in_lane, worst_heading=worst_heading, worst_pos=worst_pos, frames=frames, bed_s=bed_hits * dt, t=t, runs=runs, path=np.array(path))
 
 
 def lanes_done(mission):
@@ -204,6 +219,33 @@ check('furrow lost mid-lane: stops (no turn)', m.phase == 'STOPPED' and lanes_do
 # 6. stuck in thick straw: the odometry sees no movement -> stop
 m, r = simulate(map_lanes(), count=2, seed=6, stall_at=8.0)
 check('stalled in straw: stops', m.phase == 'STOPPED' and 'stalled' in m.reason, m.reason)
+
+# 6b. the odometry dropping out for moments (29 Nov: 23-30 % of frames), mostly while turning
+runs_d = [simulate(map_lanes(), count=4, seed=20 + k, odo_scale=1.0, drop=0.10) for k in range(10)]
+done = sum(m.phase == 'DONE' for m, _ in runs_d)
+fr = sum(r['frames'] for _, r in runs_d)
+lost = fr[:, 0] / fr.sum(1)
+check('odometry dropouts: 4 lanes finished', done >= 9, '%d of 10, %.0f %% of frames lost driving, %.0f %% turning %s' % (
+    done, 100 * lost[0], 100 * lost[1], [m.reason for m, _ in runs_d if m.phase != 'DONE'][:2]))
+check('odometry dropouts: never on a bed', all(r['bed_s'] == 0 for _, r in runs_d),
+      '%.2f s on beds' % max(r['bed_s'] for _, r in runs_d))
+wh = max(r['worst_heading'] for _, r in runs_d)
+check('odometry dropouts: heading kept in the turns', wh < 12, '%.0f deg worst' % wh)
+m, r = simulate(map_lanes(), count=4, seed=40, odo_scale=1.0, silent=0.45)
+check('no odometry frames for 0.45 s at a time: finished', m.phase == 'DONE' and r['bed_s'] == 0,
+      '%s: %s, heading %.0f deg off at worst' % (m.phase, m.reason, r['worst_heading']))
+# each piece counted once: turn 90 deg and drive 1 m with every third frame giving nothing
+runs = M.plan_lanes(map_lanes(), M.find_lane(map_lanes(), 'L6'), 'a', count=2)
+m = M.Mission(runs, RowDrive(Config(max_run_s=1e6)))
+m.phase = 'TURN1'
+h0, d0 = m.loc.h, m.loc.distance
+for i in range(1, 91):
+    for k in range(10):
+        m.on_gyro((i - 1) / 15 + k / 150, math.radians(90) / 6.0)
+    m.on_odom(i / 15, i % 3 > 0, (i % 3 > 0) / 90, 0.0, (i % 3 > 0) * math.radians(1))
+check('dropouts: the turn is counted once', abs(abs(math.degrees(M.wrap(m.loc.h - h0))) - 90) < 2,
+      '%.1f deg of 90' % abs(math.degrees(M.wrap(m.loc.h - h0))))
+check('dropouts: the distance is counted once', abs(m.loc.distance - d0 - 1.0) < 0.05, '%.2f m of 1' % (m.loc.distance - d0))
 
 # 7. climbing a bed (tilt) in a lane -> stop
 lanes = map_lanes()
