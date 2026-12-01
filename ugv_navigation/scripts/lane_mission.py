@@ -95,7 +95,7 @@ class Bridge(Node):
         if len(d) < 5:
             return
         with self.lock:
-            self.m.on_odom(time.monotonic(), d[1] > 0.5, d[2], d[3], d[4])
+            self.m.on_odom(time.monotonic(), d[1] > 0.5, d[2], d[3], d[4], stamp=d[0])
 
     def on_stop(self, _msg):
         with self.lock:

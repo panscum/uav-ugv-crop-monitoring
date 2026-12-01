@@ -221,6 +221,7 @@ class GroundOdometry:
             t0, g0, px0, gp0 = prev
             out.t0 = t0
             dyaw = self.yaw_between(t0, t)
+            out.dyaw = 0.0 if dyaw is None else float(dyaw)      # also when the frame gives no movement
             # where each corner should be now, from the gyro and the last speed: the flow search
             # starts there, so fast turns (50+ pixels per frame) are still followed
             guess = px0.copy()
@@ -256,7 +257,7 @@ class GroundOdometry:
                     if np.linalg.norm(mv) / dt > p.max_speed:
                         out.note = f'implausible speed {np.linalg.norm(mv) / dt:.1f} m/s'
                     else:
-                        out.valid, out.dx, out.dy, out.dyaw = True, float(mv[0]), float(mv[1]), float(dyaw)
+                        out.valid, out.dx, out.dy = True, float(mv[0]), float(mv[1])
                         self.vel = mv / dt
             keep = px1[good]
         # corners for the next frame: the ones still tracked, topped up with new ones
@@ -283,6 +284,7 @@ class Track:
 
     def add(self, s):
         if not s.valid:
+            self.yaw += s.dyaw                 # it still turned (the distance is unknown)
             return
         c, si = math.cos(self.yaw), math.sin(self.yaw)
         self.x += c * s.dx - si * s.dy

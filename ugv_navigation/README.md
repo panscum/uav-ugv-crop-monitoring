@@ -198,7 +198,8 @@ python3 tests/test_lane_mission.py     # simulated car, field and follower: lane
   random variations: 18 finished, 2 stopped mid-lane (odometry 5 % short and the map's lane end
   0.4 m long made the furrow end look early: a stop, not a turn), none touched a bed. A car whose
   turn is too wide (1.3 m radius) stops in the headland; a furrow lost mid-lane stops it; a car
-  stuck in straw stops after 2 s; tilting over 12° in a lane stops it; no odometry: it won't start.
+  stuck in straw stops after 2 s; odometry dropouts like those of 29 Nov (24 % of frames, 44 % while
+  turning): 4 lanes finished in 10 of 10 runs; tilting over 12° in a lane stops it; no odometry: it won't start.
 
 ---
 
@@ -215,6 +216,8 @@ the corners' shift.
 Add up the odometry. While the follower sees both sides of the furrow, pull the sideways
 position and heading onto the lane's centre line (the follower measures both), so only the
 distance along the lane and the headland turns rely on odometry alone.
+Every turn comes from the gyro. A frame that gives no movement (see Limitations) is a piece of
+movement no later frame includes, so its distance is filled in from the last speed.
 
 **Lane end.** The follower stops seeing the furrow (no green beside it) **and** the odometry
 says the car is within 1.5 m (or 10 %) of the lane's end on the map. Earlier = stop. Odometry
@@ -245,5 +248,10 @@ its centre line, then onto the furrow once the follower sees it; hand over to th
   works but its lane-end and turn distances are rough.
 - **Headland obstacles** are not detected (the furrow follower's obstacle check only works in a
   lane): the person beside it is the obstacle check.
+- **Odometry dropouts.** Replayed on the 29 Nov drives, 3-30 % of frames gave no movement, most in the
+  fast, swinging runs (longest gap 0.93 s). Until this was handled the heading was up to 31° off after
+  10 s. In a turn, 0.8 s without odometry stops the car. Distances have not been checked against a tape.
+- **After carrying the car** to the next lane, the position along the lane is not reset: it keeps what the
+  odometry made of being carried. Safer: quit and restart with `--start-lane` / `--start-end`.
 - **CPU.** The odometry adds a second image-processing node: check its `(.. ms)` in the log stays
   under about 60 ms alongside the follower.
