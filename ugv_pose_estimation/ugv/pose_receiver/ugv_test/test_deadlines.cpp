@@ -7,10 +7,10 @@
 #include "Deadlines.h"
 
 int main() {
-  // throttle: stop (1500) or forward 1550..1560 only
+  // throttle: stop (1500) or forward 1550..1650 only
   assert(validThrottlePulse(1500));
-  for (unsigned p = 1550; p <= 1600; p++) assert(validThrottlePulse(p));
-  for (unsigned p : {1000u, 1499u, 1501u, 1520u, 1549u, 1601u, 1700u, 2000u}) assert(!validThrottlePulse(p));
+  for (unsigned p = 1550; p <= 1650; p++) assert(validThrottlePulse(p));
+  for (unsigned p : {1000u, 1499u, 1501u, 1520u, 1549u, 1651u, 1700u, 2000u}) assert(!validThrottlePulse(p));
   // steering while driving
   for (unsigned p : {1400u, 1750u, 1900u, 2000u}) assert(validDriveSteering(p));
   for (unsigned p : {0u, 1399u, 2001u, 2400u}) assert(!validDriveSteering(p));
@@ -25,6 +25,6 @@ int main() {
   assert(!expiredReason(100, true, 0xFFFFFFC0u, 0xFFFFFFC0u, 60000));
   assert(!strcmp(expiredReason(200, true, 0xFFFFFFC0u, 0xFFFFFFC0u, 60000), "COMMAND_WATCHDOG"));
   assert(!expiredReason(5000, false, 0, 0, 100));
-  std::puts("OK: throttle 1500 or 1550-1600 only; 250 ms watchdog and session limit hold");
+  std::puts("OK: throttle 1500 or 1550-1650 only; 250 ms watchdog and session limit hold");
   return 0;
 }

@@ -2,7 +2,8 @@
 
 `row_fusion.py` finds the furrow from depth and colour together: "brown and low" between "green or high" on
 **both** sides. It publishes the same `/corridor/state` as the corridor follower, so `row_drive.py` and all its
-stops work unchanged. **It has only been tested on simulated fields and live plumbing: not on the real row yet.**
+stops work unchanged. **First driven on the real row on 29 Nov 2026: see
+[Field test](#field-test-29-nov-2026) below.**
 
 ## 1. Record first (about 10 minutes, motors off)
 
@@ -41,7 +42,32 @@ when the furrow is unclear, and for everything in FIELD_CHECKLIST.md.
 ## Known limits
 - A 17 cm camera guides about 0.3-2 m ahead; tall crop or straw can hide the sides. A 40-45 cm mast is much better.
 - It needs **green beside brown**. All green, all straw, or a low sun in the lens will stop it.
-- The furrow is about as wide as the robot, so there is little margin; 1550 us does not move the car and 1560 is the
-  firmware's limit, so it may stall in straw.
+- The furrow is about as wide as the robot, so there is little margin; in straw 1560-1570 us does not move the car, and 1610-1640
+  stalled in thick straw. Firmware V8 allows up to 1650.
 - Simulated: found in 88-100% of frames, offset typically 2-4 cm (worst 11), heading 1-2 degrees (worst 5.5);
   all green, all straw, plain floor and a person at 0.6-1.2 m refused every time.
+
+## Field test, 29 Nov 2026
+
+11 runs with `--profile field`, firmware V7. Times are the Pi's clock. Speeds are rough estimates from the camera.
+
+| Run | Throttle | Length | What happened |
+|---|---|---|---|
+| 16:04, 16:05:40 | 1560, 1570 | 3 s | did not move |
+| 16:05:54 | 1590 | 3 s | crept forward |
+| 16:06, 16:08 | 1600 | 10 s, 20 s | drove to the time limit (median about 0.6 and 0.25 m/s) |
+| 16:09 | 1600 | 20 s | climbed the left bed (roll over 16 deg); stopped by the gyro check. The steering was slow, not reversed |
+| 16:16 | 1600 | 10 s | drove to the time limit (about 0.8 m/s), swinging about 25 deg left and 15 deg right |
+| 16:17, 16:17, 16:17, 16:18 | 1610, 1620, 1640, 1640 | 4-13 s | stalled in thick straw; stopped by hand. Cause not known |
+
+- **Seeing the row works:** replayed, it was found in 475 of 485 frames (98%) over the 16:06 and 16:08 runs, with
+  frame-to-frame jumps of at most 1.6 cm (95%). There was no ground truth, so this is not a measure of accuracy.
+  The furrow is about 0.57 m wide; the estimate falls to 0.35-0.45 m when the car tilts.
+- **Steering gets stronger with speed:** 0.27, 0.24 and 0.09 deg/s per us at 0.8, 0.6 and 0.25 m/s, about 0.4 s after
+  the command (0.6 s in the slow run). One fixed gain can't suit the 0.15-1.1 m/s that the same throttle gives in straw:
+  fast runs swing (2.2-2.3 s period), slow ones correct too late. Lowering the gains alone did not help in simulation.
+- **More throttle did not help:** every run above 1600 us stalled.
+- A run stopped with a key or `q` may write no STOPPED row, so its log doesn't say why it ended.
+
+Next, not built yet: stop when stalled, stop on tilt (about 12 deg), steering scaled by the measured response, holding
+about 0.5 m/s, `width_expected` near 0.57, a logged reason for every stop, and turning at the end of the row.

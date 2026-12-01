@@ -8,7 +8,7 @@ absolute fixes are what correct its IMU and odometry drift.
                 UAV (uav/)                                        UGV (ugv/)
 webcam ─▶ ugv_localizer.py ─USB─▶ drone ESP32 ═ESP-NOW ch 1═▶ ESP8266 ─USB─▶ Orange Pi
              (XU4)  ▲    │        drone_espnow_tx             straight_test   espnow_monitor.py
-                    │    ▼                                    (UGV_SERIAL_V4)  + session logs
+                    │    ▼                                    (UGV_SERIAL_V8)  + session logs
       flight controller  dashboard, video stream, recordings + logs
       (--no-fc indoors)
 ```
@@ -264,7 +264,7 @@ units of 100 µs) and white balance 5500 K. 2 ms avoids motion blur outdoors; ra
 | `uav/xu4_setup/` | webcam settings script, systemd service, udev rules |
 | `uav/esp32_transmitter/drone_espnow_tx/` | drone ESP32 firmware |
 | `uav/tools/c3_selftest/` | ESP32-C3 health check after soldering: chip, flash, Wi-Fi, ESP-NOW, shorted or bridged pins |
-| `ugv/pose_receiver/` | car firmware (UGV_SERIAL_V4: motor control + pose reception), serial driver, monitor, logs |
+| `ugv/pose_receiver/` | car firmware (UGV_SERIAL_V8: motor control + pose reception), serial driver, monitor, logs |
 | `ugv/tools/espnow_rx_test/` | ESP8266 radio-link test that prints `POSE,...` lines; no motor control, re-flash the car firmware afterwards |
 
 ```bash
