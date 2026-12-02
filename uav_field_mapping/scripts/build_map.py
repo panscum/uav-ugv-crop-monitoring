@@ -50,8 +50,13 @@ def parse_args():
     p.add_argument("--step", type=int, default=2, help="use every Nth frame (speed)")
     p.add_argument("--min-height", type=float, default=4.0, help="ignore frames below this height (m)")
     p.add_argument("--height-band", type=float, default=1.5,
-                   help="only use frames within +/- this many metres of the survey height "
-                        "(the median height above --min-height); 0 = use all")
+                   help="only use frames within +/- this many metres of the survey height; 0 = use all")
+    p.add_argument("--survey-height", type=float, default=None,
+                   help="survey height in m (default: the highest steady height of the flight, so a "
+                        "long hover lower down, e.g. near takeoff, is not mistaken for the survey)")
+    p.add_argument("--ground-d", type=float, default=None,
+                   help="the ground's down-coordinate in the log (m). Default: logged by the localizer, "
+                        "or measured while the drone sat on the ground at the start, else 0 (origin level)")
     p.add_argument("--max-tilt", type=float, default=12.0, help="ignore frames tilted more (deg)")
     p.add_argument("--edge-trim", type=float, default=0.04, help="ignore this fraction at the image edges")
     p.add_argument("--t-start", type=float, default=None, help="only frames after this time (unix s)")
@@ -61,6 +66,8 @@ def parse_args():
     p.add_argument("--row-smooth-m", type=float, default=2.0, help="along-row smoothing length, m")
     p.add_argument("--lane-m", type=float, default=0.5, help="width of the priority strip, m")
     p.add_argument("--min-bed-m2", type=float, default=1.0, help="smallest bed kept, m^2")
+    p.add_argument("--min-bed-frac-len", type=float, default=0.3,
+                   help="drop 'beds' shorter than this fraction of the longest bed (grass patches)")
     p.add_argument("--lane-search-m", type=float, default=1.5,
                    help="a lane is free ground with a bed directly beside it within this distance, m")
     p.add_argument("--max-frames", type=int, default=0, help="stop after N frames (testing)")
@@ -107,7 +114,29 @@ def load_intrinsics(args, info, W, H):
     return np.array([[fx, 0, W / 2.0], [0, fx, H / 2.0], [0, 0, 1]]), np.zeros(5), "hfov %.1f" % hfov
 
 
-def frame_pose(msg, r_body_cam, lever):
+def find_ground(lines, override=None):
+    """The ground's down-coordinate (NED d) in the log, and where it came from.
+    With --origin ekf the log's d is measured from the EKF origin's altitude, which can be
+    metres away from the field, so d = 0 is not the ground."""
+    if override is not None:
+        return override, "--ground-d"
+    logged = [m["drone"]["ground_d"] for m in lines if m.get("drone") and "ground_d" in m["drone"]]
+    if logged:
+        return float(np.median(logged)), "logged by the localizer"
+    d = [m["drone"]["d"] for m in lines if m.get("drone")]
+    if len(d) > 30:
+        first = []
+        for v in d:                       # still on the ground: before it rises 0.5 m
+            if abs(v - d[0]) > 0.5:
+                break
+            first.append(v)
+        still = first[:int(0.8 * len(first))]     # leave out the start of the climb
+        if len(still) >= 30 and np.ptp(still) < 0.3 and len(first) < len(d):
+            return float(np.median(still)), "drone on the ground at the start of the recording"
+    return 0.0, "assumed at the origin's level (no ground measurement)"
+
+
+def frame_pose(msg, r_body_cam, lever, ground0=0.0):
     """(R_nc, p_cam, ground_d, height, tilt_deg) from one detections.jsonl line, or None."""
     d = msg.get("drone")
     if not d or not msg.get("world"):
@@ -118,9 +147,9 @@ def frame_pose(msg, r_body_cam, lever):
     if d.get("rng") is not None:              # rangefinder: real height above this ground
         h = d["rng"] * math.cos(roll) * math.cos(pitch)
         ground_d = p_cam[2] + h
-    else:                                     # flat field at the origin's ground level
-        ground_d = 0.0
-        h = -p_cam[2]
+    else:                                     # flat field at the measured ground level
+        ground_d = ground0
+        h = ground0 - p_cam[2]
     tilt = math.degrees(math.acos(max(-1.0, min(1.0, math.cos(roll) * math.cos(pitch)))))
     return R_nb @ r_body_cam, p_cam, ground_d, h, tilt
 
@@ -157,12 +186,21 @@ def main():
     cam = SegCamera(K, D, (W, H), (sw, sh))
 
     # ---- pass 1: which frames to use, and how big the map must be
-    poses = [frame_pose(m, r_body_cam, lever) if m else None for m in lines]
+    ground0, ground_src = find_ground(lines, args.ground_d)
+    if not args.quiet or ground_src.startswith("assumed"):
+        print("Ground level: d = %.2f m (%s)" % (ground0, ground_src), file=sys.stderr)
+    poses = [frame_pose(m, r_body_cam, lever, ground0) if m else None for m in lines]
     heights = [p[3] for p in poses if p is not None and p[3] >= args.min_height]
     if not heights:
         sys.exit("No frames with a GPS position above %.1f m. Was the flight controller connected "
                  "with a GPS fix (world = true in detections.jsonl)?" % args.min_height)
-    survey_h = float(np.median(heights))
+    if args.survey_height:
+        survey_h = args.survey_height
+    else:
+        # the survey is flown at the highest steady height; frames hovering lower (takeoff,
+        # waiting, landing) can outnumber it, so don't just take the median of everything
+        top = float(np.percentile(heights, 95))
+        survey_h = float(np.median([h for h in heights if h >= 0.75 * top]))
     use = []
     for i, (p, m) in enumerate(zip(poses, lines)):
         if p is None or i % args.step:
@@ -244,6 +282,34 @@ def main():
                                   lane_px=args.lane_m / args.res,
                                   min_area_px=args.min_bed_m2 / (args.res ** 2),
                                   lane_search_px=args.lane_search_m / args.res)
+    if an["beds"] and args.min_bed_frac_len > 0:
+        # isolated grass patches pass the shape test but are far shorter than the real beds
+        blen = lambda b: math.hypot(b["p1"][0] - b["p0"][0], b["p1"][1] - b["p0"][1])
+        longest = max(blen(b) for b in an["beds"])
+        drop = {b["id"] for b in an["beds"] if blen(b) < args.min_bed_frac_len * longest}
+        if drop:
+            an["beds"] = [b for b in an["beds"] if b["id"] not in drop]
+            for b in drop:
+                an["bed_labels"][an["bed_labels"] == b] = 0
+            for r, b in enumerate(an["beds"]):
+                b["priority_rank"] = r + 1
+            rank = {b["id"]: b["priority_rank"] for b in an["beds"]}
+            for Ln in an["lanes"]:
+                Ln["beds"] = [x for x in Ln["beds"] if x in rank]
+                Ln["best_bed_rank"] = min([rank[x] for x in Ln["beds"]], default=None)
+            an["lanes"] = [Ln for Ln in an["lanes"] if Ln["beds"]]
+            an["lanes"].sort(key=lambda Ln: Ln["best_bed_rank"])
+            for r, Ln in enumerate(an["lanes"]):
+                Ln["priority_rank"] = r + 1
+            keep = np.isin(an["lane_labels"], [Ln["id"] for Ln in an["lanes"]])
+            an["lane_labels"][~keep] = 0
+            # rebuild the priority strip around the new #1 bed(s)
+            lw = max(3, int(args.lane_m / args.res))
+            ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * lw + 1, 2 * lw + 1))
+            an["target"][:] = 0
+            for b in an["beds"][:args.n_priority]:
+                ring = cv2.dilate((an["bed_labels"] == b["id"]).astype(np.uint8), ker)
+                an["target"] |= ((ring > 0) & (an["lane"] > 0)).astype(np.uint8)
     track = [(p[1][0], p[1][1]) for p in (poses[i] for i in use)]
     ugv = []
     for m in lines:
@@ -251,6 +317,7 @@ def main():
             g = m["ugv"]
             ugv.append((g["y"], g["x"]) if m.get("frame") == "takeoff_enu" else (g["x"], g["y"]))
     meta = dict(run=os.path.abspath(run), origin=info.get("origin", "unknown"), frames_used=used,
+                ground_d=round(ground0, 3), ground_source=ground_src,
                 survey_height_m=round(survey_h, 2), calibration=str(calib_src),
                 priority=args.priority, segmentation={k: getattr(args, k) for k in fs.DEFAULTS},
                 built=time.strftime("%Y-%m-%d %H:%M:%S"))
