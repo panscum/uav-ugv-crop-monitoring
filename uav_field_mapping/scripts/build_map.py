@@ -70,6 +70,10 @@ def parse_args():
                    help="drop 'beds' shorter than this fraction of the longest bed (grass patches)")
     p.add_argument("--lane-search-m", type=float, default=1.5,
                    help="a lane is free ground with a bed directly beside it within this distance, m")
+    p.add_argument("--align-iters", type=int, default=2,
+                   help="rounds of lining frames up with the crop rows (0 = off, use GPS only)")
+    p.add_argument("--align-range", type=float, default=0.6,
+                   help="largest correction per round, metres across the rows")
     p.add_argument("--max-frames", type=int, default=0, help="stop after N frames (testing)")
     p.add_argument("--quiet", action="store_true")
     fs.add_args(p)
@@ -231,17 +235,17 @@ def main():
     n1, e1 = ne.max(0) + margin
     if (n1 - n0) > 300 or (e1 - e0) > 300:
         sys.exit("Map would be %.0f x %.0f m - check the pose log (GPS glitch?)." % (n1 - n0, e1 - e0))
-    gm = GroundMap(n0, n1, e0, e1, args.res)
     if not args.quiet:
         print("Survey height %.1f m, %d of %d frames used, map %.1f x %.1f m at %.0f cm cells"
               % (survey_h, len(use), len(lines), n1 - n0, e1 - e0, 100 * args.res), file=sys.stderr)
 
-    # ---- pass 2: segment and place every used frame
+    # ---- pass 2: segment every used frame (kept compactly in memory for the alignment)
     seg = fs.Segmenter(args)
     detector = cd.PlateDetector(argparse.Namespace(**cd.DEFAULTS))
     weight0 = centre_weight((sw, sh), args.edge_trim)
     want = set(use)
-    idx, used, t0 = -1, 0, time.time()
+    frames = {}                             # idx -> (labels uint8, vari int8 * 127, car mask or None)
+    idx, t0 = -1, time.time()
     for vpath in videos:
         cap = cv2.VideoCapture(vpath)
         while True:
@@ -255,7 +259,7 @@ def main():
                 continue
             small = cv2.resize(frame, (sw, sh), interpolation=cv2.INTER_AREA)
             labels, vari = seg.run(small)
-            weight = weight0.copy()
+            m = None
             det, _, _ = detector.detect(frame)
             if det:                         # the UGV is not part of the field
                 (bx, by), (bw, bh), ba = det["rect"]
@@ -263,17 +267,84 @@ def main():
                 box = cv2.boxPoints(((bx * s, by * s), (bw * s * 1.8 + 4, bh * s * 1.8 + 4), ba))
                 m = np.ones((sh, sw), np.uint8)
                 cv2.fillPoly(m, [box.astype(np.int32)], 0)
-                weight *= m
                 labels[m == 0] = 0
-            R_nc, p_cam, ground_d, _, _ = poses[idx]
-            if gm.integrate(cam, labels, vari, weight, R_nc, p_cam, ground_d):
-                used += 1
-            if not args.quiet and used and used % 100 == 0:
-                print("  %d frames placed (%.1f s)" % (used, time.time() - t0), file=sys.stderr)
+            frames[idx] = (labels, np.clip(vari * 127, -127, 127).astype(np.int8), m)
+            if not args.quiet and len(frames) % 200 == 0:
+                print("  %d frames segmented (%.1f s)" % (len(frames), time.time() - t0), file=sys.stderr)
         cap.release()
     if idx + 1 != len(lines) and not args.quiet:
         print("note: %d video frames vs %d log lines (a recording cut short?); used the overlap"
               % (idx + 1, len(lines)), file=sys.stderr)
+    use = [i for i in use if i in frames]
+
+    def place(shifts, across):
+        """All frames on a fresh map; shifts[i] moves frame i across the rows (metres)."""
+        g = GroundMap(n0, n1, e0, e1, args.res)
+        n_ok = 0
+        for i in use:
+            lab_i, var_i, m = frames[i]
+            R_nc, p_cam, ground_d, _, _ = poses[i]
+            p = p_cam.copy()
+            if shifts:
+                p[:2] += shifts.get(i, 0.0) * across
+            w = weight0 if m is None else weight0 * m
+            n_ok += g.integrate(cam, lab_i, var_i.astype(np.float32) / 127.0, w, R_nc, p, ground_d)
+        return g, n_ok
+
+    gm, used = place(None, None)
+
+    # ---- alignment: GPS puts neighbouring passes a few tens of cm apart, which smears the
+    # beds. Slide each frame across the rows (where the map is sharp) to where its crop
+    # best matches the map, smooth the corrections over time, rebuild. Along the rows the
+    # beds look the same everywhere, so only the across-row position can be corrected.
+    if args.align_iters > 0 and len(use) > 20:
+        lab0, _, seen0 = gm.labels()
+        a0 = fs.row_direction((lab0 == fs.CROP).astype(np.float32))[0]
+        # image angle a0: along-row = (east, south) = (cos, sin) -> across-row (n, e) = (cos, sin)
+        across = np.array([math.cos(math.radians(a0)), math.sin(math.radians(a0))])
+        steps = np.arange(-args.align_range, args.align_range + 1e-9, args.res)
+        shifts = {}
+        for it in range(args.align_iters):
+            pc = gm.crop / np.maximum(gm.seen, 1e-6)
+            good = gm.seen > 0.3
+            found = {}
+            for i in use[::2]:
+                lab_i, _, _ = frames[i]
+                lab_u = cam.undistort(lab_i)
+                R_nc, p_cam, ground_d, _, _ = poses[i]
+                best = None
+                for st in steps:
+                    p = p_cam.copy()
+                    p[:2] += (shifts.get(i, 0.0) + st) * across
+                    fp = gm.footprint(cam, R_nc, p, ground_d)
+                    if fp is None:
+                        continue
+                    Hm, sl = fp
+                    size = (sl[1].stop - sl[1].start, sl[0].stop - sl[0].start)
+                    lw = cv2.warpPerspective(lab_u, Hm, size, flags=cv2.INTER_NEAREST)
+                    msk = (lw > 0) & good[sl]
+                    if msk.sum() < 500:
+                        continue
+                    a = (lw[msk] == fs.CROP).astype(np.float32)
+                    b = pc[sl][msk]
+                    a -= a.mean()
+                    b = b - b.mean()
+                    sc = float((a * b).sum() / math.sqrt((a * a).sum() * (b * b).sum() + 1e-9))
+                    if best is None or sc > best[0]:
+                        best = (sc, st)
+                if best is not None:
+                    found[i] = shifts.get(i, 0.0) + best[1]
+            if not found:
+                break
+            ks = sorted(found)
+            vals = np.array([found[k] for k in ks])
+            sm = np.array([np.median(vals[max(0, j - 6):j + 7]) for j in range(len(ks))])
+            shifts = {i: float(np.interp(i, ks, sm)) for i in use}
+            gm, used = place(shifts, across)
+            if not args.quiet:
+                v = np.abs(list(shifts.values()))
+                print("  alignment %d: frames moved across the rows by %.2f m on average (max %.2f m)"
+                      % (it + 1, float(np.mean(v)), float(v.max())), file=sys.stderr)
 
     # ---- analyse the whole map and save the package
     lab, vari, seen = gm.labels()

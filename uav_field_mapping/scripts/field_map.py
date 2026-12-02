@@ -115,31 +115,35 @@ class GroundMap:
         return self.north_max - (row + 0.5) * self.res, self.east_min + (col + 0.5) * self.res
 
     # --- adding one frame
-    def integrate(self, cam, labels, vari, weight, R_nc, p_cam, ground_d):
-        """labels/vari/weight are at the segmentation size and still distorted."""
+    def footprint(self, cam, R_nc, p_cam, ground_d):
+        """(homography, slices) placing an undistorted segmentation image on the map."""
         w, h = cam.size
-        lab_u = cam.undistort(labels)
-        var_u = cam.undistort(vari, nearest=False)
-        wgt_u = cam.undistort(weight, nearest=False)
         m = 2.0
         src = np.float32([[m, m], [w - 1 - m, m], [w - 1 - m, h - 1 - m], [m, h - 1 - m]])
         g = ground_points(cam, R_nc, p_cam, ground_d, src)
         if g is None:
-            return False
+            return None
         dst = np.float32([self.ne_to_cell(n, e) for n, e in g])
         x0, y0 = np.floor(dst.min(0)).astype(int)
         x1, y1 = np.ceil(dst.max(0)).astype(int) + 1
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(self.cols, x1), min(self.rows, y1)
         if x1 - x0 < 2 or y1 - y0 < 2:
-            return False
+            return None
         Hm = cv2.getPerspectiveTransform(src, dst - np.float32([x0, y0]))
-        size = (x1 - x0, y1 - y0)
+        return Hm, (slice(y0, y1), slice(x0, x1))
+
+    def integrate(self, cam, labels, vari, weight, R_nc, p_cam, ground_d):
+        """labels/vari/weight are at the segmentation size and still distorted."""
+        fp = self.footprint(cam, R_nc, p_cam, ground_d)
+        if fp is None:
+            return False
+        Hm, sl = fp
+        size = (sl[1].stop - sl[1].start, sl[0].stop - sl[0].start)
         warp = lambda a, flag: cv2.warpPerspective(a, Hm, size, flags=flag,
                                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        lw = warp(lab_u, cv2.INTER_NEAREST)
-        vw = warp(var_u, cv2.INTER_LINEAR)
-        ww = warp(wgt_u, cv2.INTER_LINEAR) * (lw > 0)
-        sl = (slice(y0, y1), slice(x0, x1))
+        lw = warp(cam.undistort(labels), cv2.INTER_NEAREST)
+        vw = warp(cam.undistort(vari, nearest=False), cv2.INTER_LINEAR)
+        ww = warp(cam.undistort(weight, nearest=False), cv2.INTER_LINEAR) * (lw > 0)
         self.seen[sl] += ww
         self.crop[sl] += ww * (lw == CROP)
         self.free[sl] += ww * (lw == FREE)
