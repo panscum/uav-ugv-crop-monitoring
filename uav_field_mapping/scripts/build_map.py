@@ -149,6 +149,13 @@ def find_ground(lines, override=None):
         still = first[:int(0.8 * len(first))]     # leave out the start of the climb
         if len(still) >= 30 and np.ptp(still) < 0.3 and len(first) < len(d):
             return float(np.median(still)), "drone on the ground at the start of the recording"
+        # the barometer can drift while the drone waits on the ground (0.45 m in a minute on
+        # 1 Dec 2026, run 072838): then use the frames just before it lifted off, if it then
+        # climbed well above them (so the recording did start on the ground)
+        if len(first) >= 30 and len(first) < len(d) and d[0] - min(d) > 3.0:
+            last = first[-50:]
+            return float(np.median(last)), ("drone on the ground just before takeoff (the reading drifted "
+                                            "%.1f m while it waited)" % np.ptp(first))
     return 0.0, "assumed at the origin's level (no ground measurement)"
 
 
