@@ -53,7 +53,9 @@ def bed_truth():
     return beds
 
 
-def make_texture(seed=1):
+def make_texture(seed=1, neighbours=False):
+    """neighbours=True adds crop OUTSIDE the field (a neighbouring bed and a bush), as the
+    1 Dec 2026 flight saw, for testing the crop to the surveyed field."""
     rng = np.random.default_rng(seed)
     nr = int((TEX_N[1] - TEX_N[0]) / TEX_RES)
     nc = int((TEX_E[1] - TEX_E[0]) / TEX_RES)
@@ -76,6 +78,9 @@ def make_texture(seed=1):
     bed_px = in_bed & ~((k == UNHEALTHY_BED) & gaps)
     img[bed_px] = healthy
     img[bed_px & (k == UNHEALTHY_BED)] = pale
+    if neighbours:
+        img[(t >= 6) & (t <= 18) & (s >= -5.5) & (s <= -2.5)] = healthy        # a bed beside the field
+        img[(t - 33.5) ** 2 + (s - 6) ** 2 < 1.5 ** 2] = healthy               # a bush past its end
     noise = rng.normal(0, 10, (nr // 4 + 1, nc // 4 + 1, 1)).astype(np.float32)
     noise = cv2.resize(noise, (nc, nr), interpolation=cv2.INTER_LINEAR)[..., None]
     img += noise + rng.normal(0, 6, img.shape).astype(np.float32)
@@ -127,7 +132,8 @@ def survey_poses(alt=10.0, spacing=4.8, speed=2.0, fps=5.0, climb=True, seed=2):
     return poses
 
 
-def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, ground_d=0.0, ugv=None, seed=3):
+def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, ground_d=0.0, ugv=None, seed=3,
+                    false_ugv=0.0):
     """A folder that looks like a ugv_localizer.py recording.
 
     ugv=(north, east, plate_yaw_deg): a parked UGV that the drone 'detects' (position with
@@ -156,5 +162,9 @@ def write_recording(folder, poses, renderer, cam_rot=0.0, rangefinder=False, gro
                                                  y=round(ugv[1] + rng.normal(0, 0.1), 3), z=0.0,
                                                  yaw=round((ugv[2] + rng.choice([0.0, 180.0]) + rng.normal(0, 3)) % 360, 1),
                                                  sigma=0.5))
+            elif false_ugv and p["d"] < -4.0 and rng.random() < false_ugv:     # a white object mistaken for it
+                line.update(found=True, ugv=dict(x=round(p["n"] + rng.uniform(-4, 4), 3),
+                                                 y=round(p["e"] + rng.uniform(-4, 4), 3), z=0.0,
+                                                 yaw=round(rng.uniform(0, 360), 1), sigma=0.5))
             f.write(json.dumps(line) + "\n")
     vw.release()

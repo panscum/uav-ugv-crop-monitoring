@@ -39,6 +39,7 @@ import car_detector as cd                    # noqa: E402
 import ugv_localizer as L                    # noqa: E402
 sys.argv = _argv
 import field_segmentation as fs              # noqa: E402
+from field_map import CROP as fm_CROP  # noqa: E402
 from field_map import GroundMap, SegCamera, centre_weight, ground_points, write_package  # noqa: E402
 
 
@@ -74,6 +75,17 @@ def parse_args():
                    help="rounds of lining frames up with the crop rows (0 = off, use GPS only)")
     p.add_argument("--align-range", type=float, default=0.6,
                    help="largest correction per round, metres across the rows")
+    p.add_argument("--survey", default=None,
+                   help="survey.json from survey_mission.py: keep only the surveyed field (+ --crop-margin). "
+                        "Default: survey.json in this folder if it was written in the 12 h before the recording")
+    p.add_argument("--crop-margin", type=float, default=1.0, help="metres kept around the surveyed field")
+    p.add_argument("--field", default=None,
+                   help="HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH: the field to keep, relative to the takeoff point "
+                        "(as survey_mission.py takes them), instead of the one in survey.json. For when the real "
+                        "field turns out bigger or offset from what was planned; no need to fly again")
+    p.add_argument("--no-crop", action="store_true", help="map everything the camera saw (no survey.json)")
+    p.add_argument("--home-ne", default=None,
+                   help="N,E of the takeoff point in the map frame, if the recording started in the air")
     p.add_argument("--max-frames", type=int, default=0, help="stop after N frames (testing)")
     p.add_argument("--quiet", action="store_true")
     fs.add_args(p)
@@ -138,6 +150,68 @@ def find_ground(lines, override=None):
         if len(still) >= 30 and np.ptp(still) < 0.3 and len(first) < len(d):
             return float(np.median(still)), "drone on the ground at the start of the recording"
     return 0.0, "assumed at the origin's level (no ground measurement)"
+
+
+def find_survey(args, lines):
+    """The survey.json to crop to, or None. Explicit --survey, else ./survey.json if it was
+    written in the 12 h before the recording started (a later or older one is another survey)."""
+    if args.no_crop:
+        return None
+    if args.survey:
+        return os.path.expanduser(args.survey)
+    path = "survey.json"
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path) as f:
+            created = time.mktime(time.strptime(json.load(f)["created"], "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, KeyError, OSError):
+        return None
+    t0 = next((m["t"] for m in lines if m.get("t")), None)
+    if t0 is None or not (t0 - 12 * 3600 <= created <= t0 + 60):
+        print("note: ./survey.json is from another time than this recording; not cropping "
+              "(pass --survey to use it anyway)", file=sys.stderr)
+        return None
+    return path
+
+
+def takeoff_point(lines):
+    """(north, east) of the takeoff point in the map frame: the drone's position in the frames
+    recorded on the ground before it climbed (the localizer is started before arming)."""
+    pts = [(m["drone"]["n"], m["drone"]["e"], m["drone"]["d"]) for m in lines
+           if m.get("world") and m.get("drone")]
+    if len(pts) < 5:
+        return None
+    d0 = float(np.median([p[2] for p in pts[:10]]))
+    # started on the ground = it later climbs well above where it started. The absolute height
+    # is no guide with --origin ekf: the ground read 4.8 m above the origin on 1 Dec 2026.
+    if d0 - min(p[2] for p in pts) < 3.0:
+        return None
+    ground = []
+    for n, e, d in pts:
+        if d0 - d > 0.5:                           # lifted off: the ground frames are over
+            break
+        ground.append((n, e))
+    if not ground:
+        return None
+    g = np.array(ground[-25:])
+    return float(np.median(g[:, 0])), float(np.median(g[:, 1]))
+
+
+def field_mask(gm, shape, survey, home, margin):
+    """True for map cells inside the surveyed field rectangle (+ margin)."""
+    f = survey["field"]
+    h = math.radians(f["heading_deg"])
+    u = np.array([math.cos(h), math.sin(h)])          # along the beds
+    v = np.array([-math.sin(h), math.cos(h)])         # to the right, across
+    c = np.array(home, float) + np.array(f["corner_ne"], float)
+    rows, cols = shape
+    n = gm.north_max - (np.arange(rows) + 0.5) * gm.res
+    e = gm.east_min + (np.arange(cols) + 0.5) * gm.res
+    dn, de = n[:, None] - c[0], e[None, :] - c[1]
+    along, across = dn * u[0] + de * u[1], dn * v[0] + de * v[1]
+    return ((along >= -margin) & (along <= f["length_m"] + margin) &
+            (across >= -margin) & (across <= f["width_m"] + margin))
 
 
 def frame_pose(msg, r_body_cam, lever, ground0=0.0):
@@ -348,6 +422,47 @@ def main():
 
     # ---- analyse the whole map and save the package
     lab, vari, seen = gm.labels()
+    survey_path = find_survey(args, lines)
+    if args.field:
+        v = [float(x) for x in args.field.split(",")]
+        if len(v) != 5:
+            sys.exit("--field needs HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH")
+        survey = dict(field=dict(heading_deg=v[0], corner_ne=[v[1], v[2]], length_m=v[3], width_m=v[4]))
+        survey_path = "--field"
+    elif survey_path:
+        with open(survey_path) as f:
+            survey = json.load(f)
+    if survey_path:
+        home = tuple(float(v) for v in args.home_ne.split(",")) if args.home_ne else takeoff_point(lines)
+        if home is None:
+            sys.exit("Can't tell where the drone took off (the recording started in the air?). "
+                     "Pass --home-ne N,E, or --no-crop.")
+        keep = field_mask(gm, lab.shape, survey, home, args.crop_margin)
+        # crop just outside the cut: the field may be bigger than, or offset from, what was planned
+        ring = field_mask(gm, lab.shape, survey, home, args.crop_margin + 1.5) & ~keep
+        cut = float((ring & (lab == fm_CROP)).sum()) * gm.res ** 2
+        inside = float((keep & (lab == fm_CROP)).sum()) * gm.res ** 2
+        lab = np.where(keep, lab, 0).astype(lab.dtype)
+        seen = seen & keep
+        vari = np.where(keep, vari, np.nan)
+        meta_crop = dict(survey=os.path.abspath(survey_path), takeoff_ne=[round(home[0], 2), round(home[1], 2)],
+                         margin_m=args.crop_margin, field=survey["field"])
+        meta_crop["crop_cut_m2"] = round(cut, 1)
+        if not args.quiet:
+            f_ = survey["field"]
+            print("Cropped to the surveyed field: %.0f x %.0f m from %s (+%.1f m), takeoff at N %.1f E %.1f"
+                  % (f_["length_m"], f_["width_m"], survey_path, args.crop_margin, home[0], home[1]),
+                  file=sys.stderr)
+        if cut > max(2.0, 0.05 * inside):
+            print("WARNING: %.0f m^2 of crop lies just outside the crop (%.0f m^2 inside). The field may be "
+                  "bigger than, or offset from, the planned one: check preview.png of a --no-crop build, then "
+                  "give the real field with --field HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH or a bigger "
+                  "--crop-margin." % (cut, inside), file=sys.stderr)
+    else:
+        meta_crop = None
+        if not args.quiet:
+            print("note: not cropped to the field (no survey.json); everything the camera saw is mapped. "
+                  "Pass --survey <path to survey.json> to keep only the field.", file=sys.stderr)
     an = fs.BedAnalyzer(args).run(lab, vari, valid=seen, max_width=10 ** 9,
                                   kernel_px=args.row_smooth_m / args.res,
                                   lane_px=args.lane_m / args.res,
@@ -394,7 +509,7 @@ def main():
                 ground_d=round(ground0, 3), ground_source=ground_src,
                 survey_height_m=round(survey_h, 2), calibration=str(calib_src),
                 priority=args.priority, segmentation={k: getattr(args, k) for k in fs.DEFAULTS},
-                built=time.strftime("%Y-%m-%d %H:%M:%S"))
+                built=time.strftime("%Y-%m-%d %H:%M:%S"), crop=meta_crop)
     summary = write_package(out, gm, lab, vari, seen, an, meta, track=track, ugv=ugv[::5], ugv_dets=ugv_dets)
     print("Map package written to %s  (%d frames, %.0f s)" % (out, used, time.time() - t0))
     print("  %d beds, %d lanes, crop %.1f m^2, free %.1f m^2"
