@@ -115,6 +115,34 @@ def principal_axis(mask):
     return c, axis, p0, p1, float(np.percentile(n, 95) - np.percentile(n, 5))
 
 
+def split_parallel(lab, n, angle_deg, sigma_px=2.0, dip=0.5):
+    """Split components that are several parallel beds joined together (at their ends, or
+    where neighbouring survey passes don't line up). Across the rows, a merged blob shows
+    one peak of crop per bed with a dip at each straw lane; cut it at the dips."""
+    a = math.radians(angle_deg)
+    out = np.zeros_like(lab)
+    nxt = 1
+    for i in range(1, n):
+        ys, xs = np.nonzero(lab == i)
+        if len(xs) == 0:
+            continue
+        s = -xs * math.sin(a) + ys * math.cos(a)          # position across the rows (px)
+        s0 = s.min()
+        hist = np.bincount(np.round(s - s0).astype(int)).astype(np.float32)
+        hist = cv2.GaussianBlur(hist.reshape(1, -1), (0, 0), sigma_px).ravel()
+        peaks = [j for j in range(1, len(hist) - 1)
+                 if hist[j] >= hist[j - 1] and hist[j] > hist[j + 1] and hist[j] > 0.2 * hist.max()]
+        cuts = []
+        for p0, p1 in zip(peaks, peaks[1:]):
+            v = p0 + int(np.argmin(hist[p0:p1 + 1]))
+            if hist[v] < dip * min(hist[p0], hist[p1]):
+                cuts.append(v + s0)
+        part = np.searchsorted(np.array(cuts), s) if cuts else np.zeros(len(s), int)
+        out[ys, xs] = nxt + part
+        nxt += len(cuts) + 1
+    return out, nxt
+
+
 def health_color(hv):
     """0 -> red, 0.5 -> yellow, 1 -> green (BGR)."""
     hv = float(np.clip(hv, 0, 1))
@@ -184,6 +212,10 @@ class BedAnalyzer:
         bed = cv2.morphologyEx(bed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         if min_area_px is None:
             min_area_px = c.min_bed_frac * float((seen > 0).sum())
+        ls = lane_search_px if lane_search_px else c.lane_search * W
+        # beds are long along the rows; cut thin links between bed ends (headlands, turns)
+        along = (line_kernel(max(5, 0.5 * ls), angle) > 0).astype(np.uint8)
+        bed = cv2.morphologyEx(bed, cv2.MORPH_OPEN, along)
         # fill small holes in beds (patchy, sparse plants) so the lanes on either side
         # of a bed don't join up through them
         holes = (1 - bed).astype(np.uint8)
@@ -195,16 +227,17 @@ class BedAnalyzer:
                 bed[hlab == i] = 1
         # free ground counts as a lane only where a bed lies directly beside it (across the
         # rows), so the open headlands at the bed ends don't join every lane into one
-        ls = lane_search_px if lane_search_px else c.lane_search * W
         across = (line_kernel(2 * ls + 1, angle + 90.0) > 0).astype(np.uint8)
         beside_bed = cv2.dilate(bed, across) > 0
         lane = ((free_frac >= 0.5) & ok & (bed == 0) & beside_bed).astype(np.uint8)
         # lanes are long along the rows; remove thin bridges that wrap around bed ends
-        along = (line_kernel(max(5, 0.5 * ls), angle) > 0).astype(np.uint8)
         lane = cv2.morphologyEx(lane, cv2.MORPH_OPEN, along)
 
         # ---- beds
         n, lab, st, _ = cv2.connectedComponentsWithStats(bed, 8)
+        lab, n = split_parallel(lab, n, angle, sigma_px=max(1.0, 0.1 * ls))
+        st = np.zeros((n, 5), np.int64)
+        st[:, cv2.CC_STAT_AREA] = np.bincount(lab.ravel(), minlength=n)[:n]
         beds = []
         for i in range(1, n):
             area = st[i, cv2.CC_STAT_AREA]

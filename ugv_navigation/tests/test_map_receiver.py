@@ -37,7 +37,7 @@ try:
     lane_s = 4 * (S.BED_W + S.LANE_W) - S.LANE_W / 2
     UGV_NE = S.ORIGIN_NE + S.U * 1.0 + S.V * lane_s
     S.write_recording(run, S.survey_poses(), S.Renderer(S.make_texture()),
-                      ugv=(UGV_NE[0], UGV_NE[1], S.BEARING))
+                      ugv=(UGV_NE[0], UGV_NE[1], S.BEARING), false_ugv=0.08)    # + stray false detections
     r = subprocess.run([sys.executable, os.path.join(REPO, "uav_field_mapping", "scripts", "build_map.py"),
                         run, "--quiet"], capture_output=True, text=True)
     check("drone builds a package", r.returncode == 0, r.stderr.strip()[-200:])
@@ -82,6 +82,8 @@ try:
         ax = abs(((u["plate_axis_deg"] - S.BEARING) + 90) % 180 - 90)
         lane = next((L for L in m.lanes if L["id"] == u.get("lane_id")), None)
         check("UGV start position", err < 0.15, "%.2f m off" % err)
+        check("stray detections don't look like it moved", not u["moved"] and u["spread_m"] < 0.2,
+              "%d of %d in the cluster, spread %.2f m" % (u["in_cluster"], u["detections"], u["spread_m"]))
         check("UGV start heading axis", ax < 3, "%.1f deg off" % ax)
         check("UGV start lane = the lane it is in", lane is not None and u["lane_distance_m"] < 0.3
               and m.state(*u["centre_ne"]) == "free", "lane %s, %.2f m" % (u.get("lane_id"), u.get("lane_distance_m", -1)))

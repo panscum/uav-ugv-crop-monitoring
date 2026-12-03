@@ -101,6 +101,14 @@ About 30–60 s on the XU4 for a 3-minute survey (`--step 3` for faster). It kee
 flown at the steady survey height (the climb and the return are skipped), masks out the UGV,
 and prints the beds by priority and the lanes beside them. Look at `$RUN/map_package/preview.png`.
 
+**Only the surveyed field is kept.** Run from the folder where `survey_mission.py` wrote
+`survey.json` (`uav_field_mapping/scripts`), and the map is cropped to that field rectangle
+(+1 m), placed from the takeoff point (where the drone sat when the recording started).
+Neighbouring beds, trees and other fields are left out. It warns if crop lies just outside the
+crop: the real field is then bigger than, or offset from, what was planned. Give the real one
+with `--field HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH` (same meaning as `survey_mission.py`'s
+options) and run `build_map.py` again: no need to fly again. `--no-crop` maps everything seen.
+
 If the UGV was parked in the field during the survey, it also prints where the drone saw it
 (`UGV: parked at N .. E .. , 0.02 m from lane id 5, end b`) and saves that in `map.json` as
 `ugv_start`: the car's start pose for driving without the drone
@@ -157,6 +165,10 @@ them) or `--priority healthy`.
 | `--min-bed-m2` | `1.0` | smallest bed kept |
 | `--calib` / `--hfov` | the run's calibration | camera calibration override |
 | `--priority` | `unhealthy` | `unhealthy` or `healthy` first |
+| `--survey` | `./survey.json` if written in the 12 h before the recording | keep only this surveyed field |
+| `--field` | from `survey.json` | `HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH`: the field to keep, relative to the takeoff point |
+| `--crop-margin` / `--no-crop` | `1.0` / off | metres kept around the field; or map everything seen |
+| `--home-ne` | from the recording | `N,E` of the takeoff point, if the recording started in the air |
 | segmentation | see below | the same colour settings as the live mapper |
 
 ### Colour settings (all programs)
@@ -175,7 +187,7 @@ Tuned on the 30 November 2026 flight (white balance 5000–5500 K, locked).
 | Option | Default | Description |
 |---|---|---|
 | `--heading` / `--corner` / `--length` / `--width` | — / `0,0` / — / — | the field, relative to the takeoff point |
-| `--alt` / `--speed` | `10` / `2` | survey height (m above takeoff) and ground speed (m/s) |
+| `--alt` / `--speed` | `10` / `2` | survey height (m above takeoff) and ground speed (m/s). The speed is set twice in the mission (after takeoff and at the first waypoint): ArduPilot resets it to `WPNAV_SPEED` at the first waypoint otherwise |
 | `--sidelap` | `0.6` | side overlap between passes |
 | `--overrun` | `3` | fly this far past each end of the field |
 | `--calib` / `--hfov` / `--cam-rot` | the XU4 calibration / `60` / `0` | camera, for the pass spacing |

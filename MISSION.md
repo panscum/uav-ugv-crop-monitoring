@@ -245,6 +245,10 @@ step by step (one lane, then one U-turn, then more), with someone beside the car
    RUN=~/recordings/$(ls -t ~/recordings | head -1)
    python3 build_map.py $RUN
    ```
+   Run it from `uav_field_mapping/scripts` (where `survey.json` is): the map is then cropped to the
+   surveyed field, leaving out neighbouring beds and trees. If it warns that crop lies just outside the
+   crop, the real field is bigger than or offset from the planned one: re-run with
+   `--field HEADING,CORNER_N,CORNER_E,LENGTH,WIDTH` (the real field, relative to the takeoff point).
    Check its line `UGV: parked at N .. E .. (.. detections ...), 0.0x m from lane id .., end ..`.
    If it says the UGV was not seen, the car will need `--start-lane` in C3.
 4. **Send it**: Orange Pi `python3 ~/uav-ugv-crop-monitoring/ugv_navigation/scripts/map_receiver.py --watch`,

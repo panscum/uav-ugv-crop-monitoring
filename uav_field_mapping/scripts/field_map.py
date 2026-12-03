@@ -115,31 +115,35 @@ class GroundMap:
         return self.north_max - (row + 0.5) * self.res, self.east_min + (col + 0.5) * self.res
 
     # --- adding one frame
-    def integrate(self, cam, labels, vari, weight, R_nc, p_cam, ground_d):
-        """labels/vari/weight are at the segmentation size and still distorted."""
+    def footprint(self, cam, R_nc, p_cam, ground_d):
+        """(homography, slices) placing an undistorted segmentation image on the map."""
         w, h = cam.size
-        lab_u = cam.undistort(labels)
-        var_u = cam.undistort(vari, nearest=False)
-        wgt_u = cam.undistort(weight, nearest=False)
         m = 2.0
         src = np.float32([[m, m], [w - 1 - m, m], [w - 1 - m, h - 1 - m], [m, h - 1 - m]])
         g = ground_points(cam, R_nc, p_cam, ground_d, src)
         if g is None:
-            return False
+            return None
         dst = np.float32([self.ne_to_cell(n, e) for n, e in g])
         x0, y0 = np.floor(dst.min(0)).astype(int)
         x1, y1 = np.ceil(dst.max(0)).astype(int) + 1
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(self.cols, x1), min(self.rows, y1)
         if x1 - x0 < 2 or y1 - y0 < 2:
-            return False
+            return None
         Hm = cv2.getPerspectiveTransform(src, dst - np.float32([x0, y0]))
-        size = (x1 - x0, y1 - y0)
+        return Hm, (slice(y0, y1), slice(x0, x1))
+
+    def integrate(self, cam, labels, vari, weight, R_nc, p_cam, ground_d):
+        """labels/vari/weight are at the segmentation size and still distorted."""
+        fp = self.footprint(cam, R_nc, p_cam, ground_d)
+        if fp is None:
+            return False
+        Hm, sl = fp
+        size = (sl[1].stop - sl[1].start, sl[0].stop - sl[0].start)
         warp = lambda a, flag: cv2.warpPerspective(a, Hm, size, flags=flag,
                                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        lw = warp(lab_u, cv2.INTER_NEAREST)
-        vw = warp(var_u, cv2.INTER_LINEAR)
-        ww = warp(wgt_u, cv2.INTER_LINEAR) * (lw > 0)
-        sl = (slice(y0, y1), slice(x0, x1))
+        lw = warp(cam.undistort(labels), cv2.INTER_NEAREST)
+        vw = warp(cam.undistort(vari, nearest=False), cv2.INTER_LINEAR)
+        ww = warp(cam.undistort(weight, nearest=False), cv2.INTER_LINEAR) * (lw > 0)
         self.seen[sl] += ww
         self.crop[sl] += ww * (lw == CROP)
         self.free[sl] += ww * (lw == FREE)
@@ -471,13 +475,23 @@ def ugv_start_from(dets, lanes):
     if len(dets) < 3:
         return None
     d = np.array(dets, float)
+    # the main cluster: false detections elsewhere (white objects) must not pull the centre or
+    # look like the car moving (1 Dec 2026: 1270 detections, a tight cluster plus stray ones)
     c = np.median(d[:, :2], axis=0)
-    spread = float(np.median(np.hypot(d[:, 0] - c[0], d[:, 1] - c[1])))
-    ax = np.radians(2.0 * (d[:, 2] % 180.0))                 # axis average: double the angle
+    for _ in range(3):
+        near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < 0.75
+        if near.sum() < 3:
+            break
+        c = np.median(d[near, :2], axis=0)
+    near = np.hypot(d[:, 0] - c[0], d[:, 1] - c[1]) < 0.75
+    if near.sum() < 3:
+        near = np.ones(len(d), bool)
+    spread = float(np.median(np.hypot(d[near, 0] - c[0], d[near, 1] - c[1])))
+    ax = np.radians(2.0 * (d[near, 2] % 180.0))              # axis average: double the angle
     yaw = float(np.degrees(np.arctan2(np.sin(ax).mean(), np.cos(ax).mean())) / 2.0) % 180.0
     out = dict(centre_ne=[round(float(c[0]), 2), round(float(c[1]), 2)], plate_axis_deg=round(yaw, 1),
-               detections=len(d), spread_m=round(spread, 2),
-               moved=bool(spread > 0.3),
+               detections=len(d), in_cluster=int(near.sum()), spread_m=round(spread, 2),
+               moved=bool(spread > 0.5 or near.sum() < 5),   # 1 Dec: 50-65 % of detections were false ones elsewhere
                note="median of the drone's detections during the survey; heading is an axis (0-180 deg)")
     best = None
     for L in lanes:
